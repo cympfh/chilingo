@@ -58,8 +58,12 @@ export const api = {
     ).then((r) => r.pinyin),
   health: () => request<{ ok: boolean; words: number; writable: boolean; ai: boolean }>("api/health"),
   checkToken: (token: string) => request<{ ok: boolean }>("api/auth", {}, token),
-  aiFill: (body: { zh: string; pinyin?: string; ja?: string; examples?: Example[]; n?: number }) =>
-    request<{ ja: string; examples: Example[] }>("api/ai/fill", { method: "POST", body: JSON.stringify(body) }),
+  aiFill: (body: { zh: string; pinyin?: string; ja?: string; examples?: { zh: string; pinyin?: string; ja: string }[]; n?: number }) =>
+    request<{
+      ja: string;
+      completed: { index: number; zh: string; pinyin: string; ja: string }[];
+      examples: Example[];
+    }>("api/ai/fill", { method: "POST", body: JSON.stringify(body) }),
   importFile: (file: File, mode: "merge" | "replace") => {
     const fd = new FormData();
     fd.append("file", file);

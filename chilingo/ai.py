@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import urllib.error
@@ -16,41 +17,20 @@ MODEL = "grok-4.7"
 REASONING_EFFORT = "medium"
 TIMEOUT_SEC = 90.0
 
-# ピンインはこちらで付けるので, モデルには漢字と日本語訳だけ返させる
-RESPONSE_FORMAT = {
-    "type": "json_schema",
-    "json_schema": {
-        "name": "word_fill",
-        "strict": True,
-        "schema": {
-            "type": "object",
-            "properties": {
-                "ja": {"type": "string", "description": "単語の日本語訳"},
-                "examples": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "zh": {"type": "string", "description": "中国語の例文 (漢字)"},
-                            "ja": {"type": "string", "description": "例文の日本語訳"},
-                        },
-                        "required": ["zh", "ja"],
-                        "additionalProperties": False,
-                    },
-                },
-            },
-            "required": ["ja", "examples"],
-            "additionalProperties": False,
-        },
-    },
-}
+# 保存時の上限に合わせる (例文の日本語訳は 1000 まで)
+WORD_JA_MAX = 500
+EX_ZH_MAX = 500
+EX_JA_MAX = 1000
+EX_PY_MAX = 1000
 
 SYSTEM = """あなたは中国語を学ぶ日本語話者のための辞書アシスタントです.
 与えられた中国語の単語について, 自然で簡潔な日本語訳と, その単語を使った例文を作ってください.
 例文は学習者がすぐ使える短い日常の文にし, 難しい語彙は避けます.
 単語が簡体字なら例文も簡体字, 繁体字なら繁体字に揃えます.
-すでに例文がある場合は, それらと内容が重ならない別の例文を作ってください.
-日本語訳がすでに与えられている場合はそれを尊重しつつ, より自然な訳があれば提案してください.
+completed には, すでに入っている例文のうち欠けている欄だけを, 指定された index で埋めてください.
+中国語だけの例文には日本語訳を, 日本語訳だけの例文には中国語を書いてください.
+すでに入っている欄は変えず, そのまま返してください.
+examples には, すでに入っている例文と重ならない新しい例文を指定の数だけ書いてください.
 ピンインは出力しないでください."""
 
 
@@ -58,14 +38,72 @@ class AiError(Exception):
     """xAI の呼び出しや応答に失敗した. メッセージはユーザーに出してよい."""
 
 
-def complete(api_key: str, messages: list[dict], timeout: float = TIMEOUT_SEC) -> str:
+def _clip(text: str, limit: int) -> str:
+    text = text.strip()
+    return text if len(text) <= limit else text[:limit]
+
+
+def _response_format(n_new: int, n_complete: int) -> dict:
+    """structured JSON のスキーマ. 新しい例文の個数と, 補完する既存例文の個数に合わせる."""
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "word_fill",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "ja": {"type": "string", "description": "単語の日本語訳"},
+                    "completed": {
+                        "type": "array",
+                        "minItems": 0,
+                        "maxItems": max(n_complete, 0),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "index": {"type": "integer", "minimum": 0, "description": "入力した examples の添字"},
+                                "zh": {"type": "string", "description": "中国語の例文 (漢字)"},
+                                "ja": {"type": "string", "description": "例文の日本語訳"},
+                            },
+                            "required": ["index", "zh", "ja"],
+                            "additionalProperties": False,
+                        },
+                    },
+                    "examples": {
+                        "type": "array",
+                        "minItems": n_new,
+                        "maxItems": n_new,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "zh": {"type": "string", "description": "中国語の例文 (漢字)"},
+                                "ja": {"type": "string", "description": "例文の日本語訳"},
+                            },
+                            "required": ["zh", "ja"],
+                            "additionalProperties": False,
+                        },
+                    },
+                },
+                "required": ["ja", "completed", "examples"],
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
+def complete(
+    api_key: str,
+    messages: list[dict],
+    timeout: float = TIMEOUT_SEC,
+    response_format: dict | None = None,
+) -> str:
     """Chat Completions を呼び, アシスタントの本文を返す. 失敗時は AiError."""
     body = json.dumps(
         {
             "model": MODEL,
             "reasoning_effort": REASONING_EFFORT,
             "messages": messages,
-            "response_format": RESPONSE_FORMAT,
+            "response_format": response_format or _response_format(3, 0),
         }
     ).encode()
     req = urllib.request.Request(
@@ -83,11 +121,12 @@ def complete(api_key: str, messages: list[dict], timeout: float = TIMEOUT_SEC) -
     except TimeoutError as e:
         raise AiError("AI への接続がタイムアウトしました") from e
     except urllib.error.HTTPError as e:
-        err_body = e.read().decode("utf-8", errors="replace") if e.fp else ""
-        log.warning("xAI が %s を返しました: %s", e.code, err_body[:300])
+        if e.fp:
+            e.read()  # 読み捨てる. 本文はログに出さない
+        log.warning("xAI が %s を返しました", e.code)
         raise AiError("AI を呼び出せませんでした") from e
-    except urllib.error.URLError as e:
-        log.warning("xAI に接続できませんでした: %s", e.reason)
+    except (http.client.HTTPException, OSError) as e:
+        log.warning("xAI に接続できませんでした: %s", type(e).__name__)
         raise AiError("AI に接続できませんでした") from e
 
     try:
@@ -117,20 +156,44 @@ def _parse_content(content: str) -> dict:
     return data
 
 
+def _example_line(i: int, zh: str, ja: str) -> str:
+    z = zh or "(なし)"
+    j = ja or "(なし)"
+    missing = []
+    if zh and not ja:
+        missing.append("日本語訳")
+    if ja and not zh:
+        missing.append("中国語")
+    hint = f"  ← {', '.join(missing)}を補完" if missing else ""
+    return f"- [{i}] 中国語: {z} / 日本語訳: {j}{hint}"
+
+
 def _user_message(zh: str, pinyin: str, ja: str, examples: list[dict], n: int) -> str:
-    lines = [f"単語 (漢字): {zh}", f"例文の数: {n}"]
+    lines = [f"単語 (漢字): {zh}", f"新しい例文の数: {n}"]
     if pinyin:
         lines.append(f"ピンイン: {pinyin}")
     if ja:
         lines.append(f"今の日本語訳: {ja}")
     if examples:
-        lines.append("すでに入っている例文:")
-        for ex in examples:
+        lines.append("すでに入っている例文 (欠けている欄だけ completed で補完し, 入っている欄は変えないでください):")
+        for i, ex in enumerate(examples):
             ezh = (ex.get("zh") or "").strip()
             eja = (ex.get("ja") or "").strip()
-            if ezh:
-                lines.append(f"- {ezh}" + (f" / {eja}" if eja else ""))
+            if ezh or eja:
+                lines.append(_example_line(i, ezh, eja))
+    else:
+        lines.append("既存の例文はありません.")
+    lines.append(f"examples に, 上と重ならない新しい例文を {n} 個書いてください.")
     return "\n".join(lines)
+
+
+def _finished_example(zh: str, ja: str, pinyin: str = "") -> dict | None:
+    zh = _clip(zh, EX_ZH_MAX)
+    ja = _clip(ja, EX_JA_MAX)
+    if not zh or not has_han(zh):
+        return None
+    py = _clip(pinyin, EX_PY_MAX) if pinyin.strip() else to_pinyin(zh, sentence=True)
+    return {"zh": zh, "pinyin": _clip(py, EX_PY_MAX), "ja": ja}
 
 
 def fill(
@@ -142,35 +205,92 @@ def fill(
     examples: list[dict] | None = None,
     n: int = 3,
 ) -> dict:
-    """日本語訳と例文を作る. 例文のピンインは pypinyin で付け直す."""
+    """日本語訳と例文を補完する.
+
+    既存例文の空欄 (中国語だけ / 日本語訳だけ / ピンインだけ) を埋め, 入っている欄は上書きしない.
+    そのあと新しい例文を n 個付ける. 例文のピンインは pypinyin で付ける.
+    戻りは {ja, completed:[{index, zh, pinyin, ja}], examples:[...]}.
+    """
     zh = zh.strip()
     if not zh:
         raise AiError("漢字を渡してください")
     n = max(1, min(int(n), 8))
     existing = examples or []
+    rows = []
+    for ex in existing:
+        if not isinstance(ex, dict):
+            rows.append({"zh": "", "ja": "", "pinyin": ""})
+            continue
+        rows.append(
+            {
+                "zh": str(ex.get("zh") or "").strip(),
+                "ja": str(ex.get("ja") or "").strip(),
+                "pinyin": str(ex.get("pinyin") or "").strip(),
+            }
+        )
+
+    need_text = [i for i, r in enumerate(rows) if (r["zh"] and not r["ja"]) or (r["ja"] and not r["zh"])]
     content = complete(
         api_key,
         [
             {"role": "system", "content": SYSTEM},
-            {"role": "user", "content": _user_message(zh, pinyin.strip(), ja.strip(), existing, n)},
+            {"role": "user", "content": _user_message(zh, pinyin.strip(), ja.strip(), rows, n)},
         ],
+        response_format=_response_format(n, len(need_text)),
     )
     data = _parse_content(content)
-    ja_out = str(data.get("ja") or "").strip()
+    ja_out = _clip(str(data.get("ja") or ""), WORD_JA_MAX)
     if not ja_out:
         raise AiError("AI が日本語訳を返せませんでした")
 
-    out: list[dict] = []
+    # モデルが返した補完を, 空欄だけに適用する
+    merged = [dict(r) for r in rows]
+    for item in data.get("completed") or []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            idx = int(item.get("index"))
+        except (TypeError, ValueError):
+            continue
+        if idx < 0 or idx >= len(merged):
+            continue
+        row = merged[idx]
+        mzh = str(item.get("zh") or "").strip()
+        mja = str(item.get("ja") or "").strip()
+        if not row["zh"] and mzh and has_han(mzh):
+            row["zh"] = _clip(mzh, EX_ZH_MAX)
+        if not row["ja"] and mja:
+            row["ja"] = _clip(mja, EX_JA_MAX)
+
+    # ピンインが空で漢字がある例文は, こちらで付ける (モデルは使わない)
+    completed: list[dict] = []
+    for i, (before, after) in enumerate(zip(rows, merged, strict=True)):
+        if after["zh"] and not after["pinyin"]:
+            after["pinyin"] = to_pinyin(after["zh"], sentence=True)
+        changed = after != before
+        finished = after["zh"] and after["ja"] and has_han(after["zh"])
+        if changed and finished:
+            ex = _finished_example(after["zh"], after["ja"], after["pinyin"])
+            if ex:
+                completed.append({"index": i, **ex})
+
+    known_zh = {r["zh"] for r in merged if r["zh"]}
+    new: list[dict] = []
     for ex in data.get("examples") or []:
         if not isinstance(ex, dict):
             continue
         ezh = str(ex.get("zh") or "").strip()
         eja = str(ex.get("ja") or "").strip()
-        if not ezh or not has_han(ezh):
+        if ezh in known_zh:
             continue
-        out.append({"zh": ezh, "pinyin": to_pinyin(ezh, sentence=True), "ja": eja})
-        if len(out) >= n:
+        item = _finished_example(ezh, eja)
+        if item is None:
+            continue
+        new.append(item)
+        known_zh.add(item["zh"])
+        if len(new) >= n:
             break
-    if not out:
+
+    if not new and not completed:
         raise AiError("AI が例文を返せませんでした")
-    return {"ja": ja_out, "examples": out}
+    return {"ja": ja_out, "completed": completed, "examples": new}
