@@ -81,7 +81,7 @@ export function Settings({
         <section className={section}>
           <h3 className="font-semibold">エクスポート</h3>
           <p className="mt-1 text-sm text-muted">単語帳 {count} 語を, 星と例文ごと JSON に書き出します.</p>
-          <a href="/api/export" download className={`${btn} mt-3 inline-block`}>
+          <a href="api/export" download className={`${btn} mt-3 inline-block`}>
             JSON をダウンロード
           </a>
         </section>

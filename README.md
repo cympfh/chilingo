@@ -50,6 +50,17 @@ docker run -d --name chilingo --restart unless-stopped \
 
 DB（`/data/chilingo.db`）と音声のキャッシュ（`/data/audio/`）は `/data` に置く。`/data` をボリュームにしないと、コンテナを作り直したときに単語、星、覚えたフラグが消える。名前付きボリュームではなくホストのディレクトリをマウントする場合は、コンテナの中の uid 1000 が書き込めるようにしておく。
 
+### サブパスに置く場合
+
+画面は、JS、CSS、API をすべてページの URL からの相対パスで読む。そのため、リバースプロキシで `https://s.cympfh.cc/chilingo/` のようなサブパスに置いても、同じビルドのまま動く。プロキシは接頭辞を外してコンテナの `/` に転送すればよく、`sub_filter` でパスを書き換える必要はない。nginx なら次のように書く。
+
+```nginx
+location = /chilingo { return 301 /chilingo/; }
+location /chilingo/ { proxy_pass http://127.0.0.1:8094/; }
+```
+
+末尾の `/` が無い `/chilingo` を開くと、相対パスが `/assets/...` や `/api/...` に解決されて読み込みに失敗する。上の1行目のように、末尾に `/` を付けた URL へリダイレクトしてください。
+
 v1 が使っていた `chilingo-audio` ボリュームは v2 では使わないので、v2 が動いたら消してよい。
 
 ### 環境変数

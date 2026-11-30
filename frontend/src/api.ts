@@ -14,6 +14,7 @@ export class ApiError extends Error {
   }
 }
 
+/** パスはすべて相対 (api/...). ページの URL を基準に解決するので, サブパスに置いても動く */
 async function request<T>(path: string, init: RequestInit = {}, token = getToken()): Promise<T> {
   const headers = new Headers(init.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -36,33 +37,33 @@ async function request<T>(path: string, init: RequestInit = {}, token = getToken
 }
 
 export const api = {
-  words: () => request<Word[]>("/api/words"),
-  create: (w: WordInput) => request<Word>("/api/words", { method: "POST", body: JSON.stringify(w) }),
+  words: () => request<Word[]>("api/words"),
+  create: (w: WordInput) => request<Word>("api/words", { method: "POST", body: JSON.stringify(w) }),
   update: (id: number, w: WordInput) =>
-    request<Word>(`/api/words/${id}`, { method: "PUT", body: JSON.stringify(w) }),
-  remove: (id: number) => request<void>(`/api/words/${id}`, { method: "DELETE" }),
+    request<Word>(`api/words/${id}`, { method: "PUT", body: JSON.stringify(w) }),
+  remove: (id: number) => request<void>(`api/words/${id}`, { method: "DELETE" }),
   stars: (id: number, stars: number) =>
-    request<{ id: number; stars: number }>(`/api/words/${id}/stars`, {
+    request<{ id: number; stars: number }>(`api/words/${id}/stars`, {
       method: "PUT",
       body: JSON.stringify({ stars }),
     }),
   memorized: (id: number, memorized: boolean) =>
-    request<{ id: number; memorized: boolean }>(`/api/words/${id}/memorized`, {
+    request<{ id: number; memorized: boolean }>(`api/words/${id}/memorized`, {
       method: "PUT",
       body: JSON.stringify({ memorized }),
     }),
   pinyin: (text: string, sentence = false) =>
     request<{ pinyin: string }>(
-      `/api/pinyin?text=${encodeURIComponent(text)}&sentence=${sentence}`,
+      `api/pinyin?text=${encodeURIComponent(text)}&sentence=${sentence}`,
     ).then((r) => r.pinyin),
-  checkToken: (token: string) => request<{ ok: boolean }>("/api/auth", {}, token),
+  checkToken: (token: string) => request<{ ok: boolean }>("api/auth", {}, token),
   importFile: (file: File, mode: "merge" | "replace") => {
     const fd = new FormData();
     fd.append("file", file);
     return request<{ added: number; updated: number; total: number }>(
-      `/api/import?mode=${mode}`,
+      `api/import?mode=${mode}`,
       { method: "POST", body: fd },
     );
   },
-  ttsUrl: (text: string) => `/api/tts?text=${encodeURIComponent(text)}`,
+  ttsUrl: (text: string) => `api/tts?text=${encodeURIComponent(text)}`,
 };

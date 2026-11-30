@@ -30,5 +30,7 @@ docker build -t chilingo .   # multi-stage: node build -> python runtime
 
 ## UI rules
 
+- The app must work both at `/` and under a reverse-proxy subpath (prod: `https://s.cympfh.cc/chilingo/`). Vite `base: "./"`, and every API/audio/export URL is relative (`api/...`, never `/api/...`). Routing is hash-only (`#test`); do not add path-based routes.
+
 - Every place that shows pinyin (word and examples) has a speaker button to its right (`<Pinyin>` in `frontend/src/components/Speaker.tsx`).
 - Theme colors are CSS variables in `frontend/src/index.css` with light and dark values. Keep muted text readable on the dark background.
