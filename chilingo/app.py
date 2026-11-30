@@ -37,11 +37,18 @@ class WordIn(BaseModel):
     examples: list[ExampleIn] = Field(default_factory=list, max_length=50)
 
 
+class AiExampleIn(BaseModel):
+    """AI 補完用. 欠けた欄を埋めるので, 漢字か日本語訳が空でも受け取る."""
+    zh: str = Field(default="", max_length=500)
+    pinyin: str | None = Field(default=None, max_length=1000)
+    ja: str = Field(default="", max_length=1000)
+
+
 class AiFillIn(BaseModel):
     zh: str = Field(min_length=1, max_length=100)
     pinyin: str | None = Field(default=None, max_length=300)
     ja: str | None = Field(default=None, max_length=500)
-    examples: list[ExampleIn] = Field(default_factory=list, max_length=50)
+    examples: list[AiExampleIn] = Field(default_factory=list, max_length=50)
     n: int = Field(default=3, ge=1, le=8)
 
 

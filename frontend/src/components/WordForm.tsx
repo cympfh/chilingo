@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import type { Word, WordInput } from "../types";
 import { Modal } from "./Modal";
@@ -46,6 +46,11 @@ export function WordForm({
   const [aiBusy, setAiBusy] = useState(false);
   const [aiEnabled, setAiEnabled] = useState(false);
   const [error, setError] = useState("");
+  // 応答が返った時点の値で上書き確認する (リクエスト開始時の値だと古い)
+  const jaRef = useRef(ja);
+  const examplesRef = useRef(examples);
+  jaRef.current = ja;
+  examplesRef.current = examples;
 
   useEffect(() => {
     api
@@ -78,26 +83,41 @@ export function WordForm({
   const fillWithAi = async () => {
     const wordZh = zh.trim();
     if (!wordZh || aiBusy || busy) return;
+    const sent = examples.map((x) => ({ zh: x.zh, pinyin: x.pinyin, ja: x.ja }));
     setAiBusy(true);
     setError("");
     try {
       const res = await api.aiFill({
         zh: wordZh,
         pinyin: pinyin.trim() || undefined,
-        ja: ja.trim() || undefined,
-        examples: examples
-          .filter((x) => x.zh.trim())
-          .map((x) => ({ zh: x.zh.trim(), pinyin: x.pinyin.trim(), ja: x.ja.trim() })),
+        ja: jaRef.current.trim() || undefined,
+        examples: sent.map((x) => ({
+          zh: x.zh.trim(),
+          pinyin: x.pinyin.trim() || undefined,
+          ja: x.ja.trim(),
+        })),
         n: 3,
       });
-      if (!ja.trim()) {
+      const currentJa = jaRef.current.trim();
+      if (!currentJa) {
         setJa(res.ja);
-      } else if (res.ja && res.ja !== ja.trim() && confirm("日本語訳がすでに入っています。AI の訳で上書きしますか？")) {
+      } else if (res.ja && res.ja !== currentJa && confirm("日本語訳がすでに入っています。AI の訳で上書きしますか？")) {
         setJa(res.ja);
       }
-      setExamples((xs) => {
-        const kept = xs.filter((x) => x.zh.trim() || x.ja.trim() || x.pinyin.trim());
-        return [...kept, ...res.examples];
+      const filled = new Map((res.completed ?? []).map((c) => [c.index, c]));
+      setExamples(() => {
+        const xs = examplesRef.current;
+        const base = xs.length === sent.length ? xs : sent;
+        const next = base.map((x, i) => {
+          const c = filled.get(i);
+          if (!c) return x;
+          return {
+            zh: x.zh.trim() ? x.zh : c.zh,
+            pinyin: x.pinyin.trim() ? x.pinyin : c.pinyin,
+            ja: x.ja.trim() ? x.ja : c.ja,
+          };
+        });
+        return [...next, ...res.examples];
       });
     } catch (e) {
       setError((e as Error).message);
