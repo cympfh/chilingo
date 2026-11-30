@@ -8,8 +8,16 @@ import { Memorized } from "./Memorized";
 import { Stars } from "./Stars";
 import { Segmented } from "./Segmented";
 
-export type Sort = "order" | "created" | "random" | "stars";
+export type Sort = "old" | "new" | "random" | "stars";
 type MemFilter = "all" | "todo" | "done";
+
+/** 以前の "order" は古い順, "created" は新しい順として読む */
+function loadSort(): Sort {
+  const v = localStorage.getItem("chilingo.sort");
+  if (v === "new" || v === "created") return "new";
+  if (v === "random" || v === "stars") return v;
+  return "old";
+}
 
 export function BrowseView({
   words,
@@ -25,7 +33,7 @@ export function BrowseView({
   onMemorized: (w: Word, v: boolean) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<Sort>(() => (localStorage.getItem("chilingo.sort") as Sort) || "order");
+  const [sort, setSort] = useState<Sort>(loadSort);
   const [minStars, setMinStars] = useState(0);
   const [mem, setMem] = useState<MemFilter>(() => (localStorage.getItem("chilingo.mem") as MemFilter) || "all");
   const [seed, setSeed] = useState(0);
@@ -43,9 +51,9 @@ export function BrowseView({
     let xs: Word[];
     if (sort === "random") xs = randomOrder.map((id) => byId.get(id)!).filter(Boolean);
     else if (sort === "stars") xs = [...words].sort((a, b) => b.stars - a.stars || a.id - b.id);
-    else if (sort === "created")
+    else if (sort === "new")
       xs = [...words].sort((a, b) => (b.created_at || "").localeCompare(a.created_at || "") || b.id - a.id);
-    else xs = words;
+    else xs = [...words].sort((a, b) => (a.created_at || "").localeCompare(b.created_at || "") || a.id - b.id);
     return xs.filter(
       (w) =>
         w.stars >= minStars &&
@@ -79,8 +87,8 @@ export function BrowseView({
             value={sort}
             onChange={setSort}
             options={[
-              { value: "order", label: "順番" },
-              { value: "created", label: "登録が新しい順" },
+              { value: "old", label: "古い順" },
+              { value: "new", label: "新しい順" },
               { value: "random", label: "ランダム" },
               { value: "stars", label: "星順" },
             ]}

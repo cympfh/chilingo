@@ -628,7 +628,7 @@ def test_migration_regenerates_malformed_uids(tmp_path):
     assert {w["zh"]: w["uid"] for w in DB(path).list_words()} == ws
 
 
-# ---- 登録時刻と「登録が新しい順」 ----
+# ---- 登録時刻と古い順・新しい順 ----
 
 
 def test_created_at_set_on_insert_and_stable_on_update(client, auth):
@@ -640,12 +640,13 @@ def test_created_at_set_on_insert_and_stable_on_update(client, auth):
     assert r.status_code == 200 and r.json()["created_at"] == w["created_at"]
 
 
-def test_sort_created(client, auth):
+def test_sort_old_and_new(client, auth):
     data = {
         "words": [
             {"uid": "aaaaaaaaaa", "zh": "一", "ja": "1", "created_at": "2020-01-01T00:00:00Z"},
             {"uid": "bbbbbbbbbb", "zh": "二", "ja": "2", "created_at": "2024-06-15T12:00:00Z"},
             {"uid": "cccccccccc", "zh": "三", "ja": "3", "created_at": "2022-12-31T23:59:59Z"},
+            {"uid": "dddddddddd", "zh": "四", "ja": "4", "created_at": "2024-06-15T12:00:00Z"},
         ]
     }
     r = client.post("/api/import?mode=replace", files={"file": ("e.json", json.dumps(data))}, headers=auth)
@@ -653,9 +654,13 @@ def test_sort_created(client, auth):
     def zhs(**p):
         return [w["zh"] for w in client.get("/api/words", params=p).json()]
 
-    assert zhs() == ["一", "二", "三"]
-    assert zhs(sort="created") == ["二", "三", "一"]
-    assert zhs(sort="id") == ["一", "二", "三"]
+    assert zhs() == ["一", "二", "三", "四"]  # 既定は id 順
+    assert zhs(sort="id") == ["一", "二", "三", "四"]
+    # 古い順: created_at 昇順, 同じ秒なら id 昇順 (二 が 四 より先)
+    assert zhs(sort="old") == ["一", "三", "二", "四"]
+    # 新しい順: created_at 降順, 同じ秒なら id 降順 (四 が 二 より先)
+    assert zhs(sort="new") == ["四", "二", "三", "一"]
+    assert zhs(sort="created") == zhs(sort="new")  # created は new の別名
     assert client.get("/api/words", params={"sort": "nope"}).status_code == 422
 
 
