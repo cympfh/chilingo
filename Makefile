@@ -27,6 +27,7 @@ docker-run:
 	docker run -d --name chilingo --restart unless-stopped \
 		-p 8094:8094 \
 		-e CHILINGO_TOKEN=$(CHILINGO_TOKEN) \
+		$(if $(XAI_API_KEY),-e XAI_API_KEY=$(XAI_API_KEY)) \
 		-v chilingo-data:/data \
 		$(IMAGE)
 

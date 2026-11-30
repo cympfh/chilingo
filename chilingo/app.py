@@ -13,7 +13,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from . import transfer
+from . import ai, transfer
 from .config import Settings, load_settings
 from .db import DB
 from .pinyin import has_han, normalize, to_pinyin
@@ -35,6 +35,14 @@ class WordIn(BaseModel):
     stars: int | None = None
     memorized: bool | None = None
     examples: list[ExampleIn] = Field(default_factory=list, max_length=50)
+
+
+class AiFillIn(BaseModel):
+    zh: str = Field(min_length=1, max_length=100)
+    pinyin: str | None = Field(default=None, max_length=300)
+    ja: str | None = Field(default=None, max_length=500)
+    examples: list[ExampleIn] = Field(default_factory=list, max_length=50)
+    n: int = Field(default=3, ge=1, le=8)
 
 
 class StarsIn(BaseModel):
@@ -93,7 +101,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        return {"ok": True, "words": db.count(), "writable": bool(settings.token)}
+        return {
+            "ok": True,
+            "words": db.count(),
+            "writable": bool(settings.token),
+            "ai": bool(settings.xai_api_key),
+        }
 
     @app.get("/api/auth")
     def auth_check(_: None = Depends(require_token)):
@@ -165,6 +178,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if m is None:
             raise HTTPException(404, "単語がありません")
         return {"id": word_id, "memorized": m}
+
+    @app.post("/api/ai/fill", dependencies=auth)
+    def ai_fill(body: AiFillIn):
+        if not settings.xai_api_key:
+            raise HTTPException(503, "AI 補完は使えません (XAI_API_KEY が未設定です)")
+        zh = body.zh.strip()
+        if not zh:
+            raise HTTPException(422, "漢字を入力してください")
+        try:
+            return ai.fill(
+                api_key=settings.xai_api_key,
+                zh=zh,
+                pinyin=(body.pinyin or "").strip(),
+                ja=(body.ja or "").strip(),
+                examples=[e.model_dump() for e in body.examples],
+                n=body.n,
+            )
+        except ai.AiError as e:
+            raise HTTPException(502, str(e)) from e
 
     @app.get("/api/pinyin")
     def pinyin(text: str = Query(..., max_length=500), sentence: bool = False):

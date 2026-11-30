@@ -24,7 +24,8 @@ def add(client, auth, **kw):
 
 def test_read_is_public(client):
     assert client.get("/api/words").status_code == 200
-    assert client.get("/api/health").json()["writable"] is True
+    h = client.get("/api/health").json()
+    assert h["writable"] is True and h["ai"] is False
 
 
 def test_writes_need_token(client, auth):
