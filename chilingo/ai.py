@@ -294,3 +294,45 @@ def fill(
     if not new and not completed:
         raise AiError("AI が例文を返せませんでした")
     return {"ja": ja_out, "completed": completed, "examples": new}
+
+JA_SYSTEM = """あなたは中国語を学ぶ日本語話者のための辞書アシスタントです.
+与えられた中国語の単語または例文の, 自然で簡潔な日本語訳だけを返してください.
+説明, ピンイン, 別名の列挙は書かないでください."""
+
+
+def _ja_format() -> dict:
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "ja_only",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {"ja": {"type": "string", "description": "日本語訳"}},
+                "required": ["ja"],
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
+def fill_ja(*, api_key: str, zh: str, sentence: bool = False) -> dict:
+    """漢字 (単語または例文) の日本語訳だけを返す. 戻りは {ja}."""
+    zh = zh.strip()
+    if not zh:
+        raise AiError("漢字を渡してください")
+    kind = "例文" if sentence else "単語"
+    content = complete(
+        api_key,
+        [
+            {"role": "system", "content": JA_SYSTEM},
+            {"role": "user", "content": f"次の中国語の{kind}の日本語訳: {zh}"},
+        ],
+        response_format=_ja_format(),
+    )
+    data = _parse_content(content)
+    limit = EX_JA_MAX if sentence else WORD_JA_MAX
+    ja_out = _clip(str(data.get("ja") or ""), limit)
+    if not ja_out:
+        raise AiError("AI が日本語訳を返せませんでした")
+    return {"ja": ja_out}

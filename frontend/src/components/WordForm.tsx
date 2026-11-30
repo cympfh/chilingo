@@ -44,6 +44,7 @@ export function WordForm({
   const [examples, setExamples] = useState<Ex[]>(word?.examples.map((e) => ({ ...e })) ?? []);
   const [busy, setBusy] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
+  const [aiJaBusy, setAiJaBusy] = useState<"word" | number | null>(null);
   const [aiEnabled, setAiEnabled] = useState(false);
   const [error, setError] = useState("");
   // 応答が返った時点の値で上書き確認する (リクエスト開始時の値だと古い)
@@ -126,6 +127,35 @@ export function WordForm({
     }
   };
 
+  const fillOneJa = async (target: "word" | number) => {
+    const source = target === "word" ? zh.trim() : examples[target].zh.trim();
+    if (!source || aiBusy || aiJaBusy !== null || busy) return;
+    setAiJaBusy(target);
+    setError("");
+    try {
+      const res = await api.aiJa(source, target !== "word");
+      if (target === "word") {
+        const current = jaRef.current.trim();
+        if (!current) {
+          setJa(res.ja);
+        } else if (res.ja && res.ja !== current && confirm("日本語訳がすでに入っています。AI の訳で上書きしますか？")) {
+          setJa(res.ja);
+        }
+      } else {
+        const current = (examplesRef.current[target]?.ja ?? "").trim();
+        if (!current) {
+          setEx(target, { ja: res.ja });
+        } else if (res.ja && res.ja !== current && confirm("日本語訳がすでに入っています。AI の訳で上書きしますか？")) {
+          setEx(target, { ja: res.ja });
+        }
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setAiJaBusy(null);
+    }
+  };
+
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -169,7 +199,19 @@ export function WordForm({
             <input value={zh} onChange={(e) => setZh(e.target.value)} required autoFocus={!word} className={`${field} han text-lg`} placeholder="你好" />
           </Field>
           <Field label="日本語訳">
-            <input value={ja} onChange={(e) => setJa(e.target.value)} className={field} placeholder="こんにちは" />
+            <div className="flex gap-2">
+              <input value={ja} onChange={(e) => setJa(e.target.value)} className={field} placeholder="こんにちは" />
+              {aiEnabled && (
+                <button
+                  type="button"
+                  onClick={() => fillOneJa("word")}
+                  disabled={busy || aiBusy || aiJaBusy !== null || !zh.trim()}
+                  className="shrink-0 rounded-xl border border-line px-3 text-sm hover:border-accent hover:text-accent disabled:opacity-50"
+                >
+                  {aiJaBusy === "word" ? "補完中…" : "AI補完"}
+                </button>
+              )}
+            </div>
           </Field>
         </div>
         <Field label="ピンイン" hint="空なら自動で入ります">
@@ -191,7 +233,7 @@ export function WordForm({
           <button
             type="button"
             onClick={fillWithAi}
-            disabled={busy || aiBusy || !zh.trim()}
+            disabled={busy || aiBusy || aiJaBusy !== null || !zh.trim()}
             className="inline-flex w-full items-center justify-center gap-1.5 rounded-2xl border border-line px-4 py-2.5 text-sm font-medium hover:border-accent hover:text-accent disabled:opacity-50 sm:w-auto"
           >
             <SparkleIcon className="size-4" />
@@ -229,7 +271,19 @@ export function WordForm({
                   </button>
                   {x.zh.trim() && <Speaker text={x.zh.trim()} size="lg" />}
                 </div>
-                <input value={x.ja} onChange={(e) => setEx(i, { ja: e.target.value })} className={field} placeholder="日本語訳" />
+                <div className="flex gap-2">
+                  <input value={x.ja} onChange={(e) => setEx(i, { ja: e.target.value })} className={field} placeholder="日本語訳" />
+                  {aiEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => fillOneJa(i)}
+                      disabled={busy || aiBusy || aiJaBusy !== null || !x.zh.trim()}
+                      className="shrink-0 rounded-xl border border-line px-3 text-sm hover:border-accent hover:text-accent disabled:opacity-50"
+                    >
+                      {aiJaBusy === i ? "補完中…" : "AI補完"}
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -239,11 +293,11 @@ export function WordForm({
 
         <div className="flex gap-3 pt-1">
           {word && (
-            <button type="button" onClick={del} disabled={busy || aiBusy} className="inline-flex items-center gap-1.5 rounded-2xl border border-line px-4 py-3 text-accent hover:border-accent">
+            <button type="button" onClick={del} disabled={busy || aiBusy || aiJaBusy !== null} className="inline-flex items-center gap-1.5 rounded-2xl border border-line px-4 py-3 text-accent hover:border-accent">
               <TrashIcon className="size-4" /> 削除
             </button>
           )}
-          <button type="submit" disabled={busy || aiBusy || !zh.trim()} className="flex-1 rounded-2xl bg-accent py-3 font-semibold text-accent-fg disabled:opacity-50">
+          <button type="submit" disabled={busy || aiBusy || aiJaBusy !== null || !zh.trim()} className="flex-1 rounded-2xl bg-accent py-3 font-semibold text-accent-fg disabled:opacity-50">
             {busy ? "保存中…" : "保存"}
           </button>
         </div>
