@@ -30,7 +30,7 @@ docker build -t chilingo .   # multi-stage: node build -> python runtime
 
 ## UI rules
 
-- The app must work both at `/` and under a reverse-proxy subpath (prod: `https://s.cympfh.cc/chilingo/`). Vite `base: "./"`, and every API/audio/export URL is relative (`api/...`, never `/api/...`). Routing is hash-only (`#test`); do not add path-based routes.
+- The app must work both at `/` and under a reverse-proxy subpath (prod: `https://s.cympfh.cc/chilingo/`). Vite `base: "./"`, and every API/audio/export URL is relative (`api/...`, never `/api/...`). Routing is hash-only (`#test`); do not add path-based routes. The SPA catch-all in `chilingo/app.py` returns 404 for missing `api/`, `assets/` (any depth) and file-like paths, and 302-redirects other unknown paths to the app root with a relative `Location` (`./`, `../`, ...).
 
 - Every place that shows pinyin (word and examples) has a speaker button to its right (`<Pinyin>` in `frontend/src/components/Speaker.tsx`).
 - Theme colors are CSS variables in `frontend/src/index.css` with light and dark values. Keep muted text readable on the dark background.

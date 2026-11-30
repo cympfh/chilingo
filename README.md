@@ -59,7 +59,7 @@ location = /chilingo { return 301 /chilingo/; }
 location /chilingo/ { proxy_pass http://127.0.0.1:8094/; }
 ```
 
-末尾の `/` が無い `/chilingo` を開くと、相対パスが `/assets/...` や `/api/...` に解決されて読み込みに失敗する。上の1行目のように、末尾に `/` を付けた URL へリダイレクトしてください。
+末尾の `/` がない `/chilingo` を開くと、相対パスが `/assets/...` や `/api/...` に解決されて読み込みに失敗する。上の1行目のように、末尾に `/` を付けた URL へリダイレクトしてください。
 
 v1 が使っていた `chilingo-audio` ボリュームは v2 では使わないので、v2 が動いたら消してよい。
 

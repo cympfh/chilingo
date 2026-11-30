@@ -187,12 +187,56 @@ def test_seed_on_first_run(tmp_path, monkeypatch):
         assert c.get("/api/health").json()["words"] == 2
 
 
-def test_spa_fallback(client, settings):
+def make_dist(settings):
     settings.static_dir.mkdir()
     (settings.static_dir / "index.html").write_text("<html>app</html>")
-    assert "app" in client.get("/").text
-    assert "app" in client.get("/browse/123").text
-    assert client.get("/api/nope").status_code == 404
+    (settings.static_dir / "favicon.svg").write_text("<svg/>")
+    (settings.static_dir / "assets").mkdir()
+    (settings.static_dir / "assets" / "index-abc.js").write_text("console.log(1)")
+
+
+def test_spa_serves_root_and_files(client, settings):
+    make_dist(settings)
+    r = client.get("/")
+    assert r.status_code == 200 and "app" in r.text
+    r = client.get("/assets/index-abc.js")
+    assert r.status_code == 200 and "console" in r.text and "immutable" in r.headers["cache-control"]
+    assert client.get("/favicon.svg").status_code == 200
+
+
+def test_spa_missing_assets_and_api_are_404(client, settings):
+    make_dist(settings)
+    for path in [
+        "/api/nope",
+        "/assets/missing.js",
+        "/foo/assets/index-abc.js",
+        "/foo/bar/assets/index-abc.js",
+        "/foo/api/words",
+        "/foo/bar/api/tts?text=a",
+        "/favicon.ico",
+        "/foo/favicon.svg",
+    ]:
+        r = client.get(path, follow_redirects=False)
+        assert r.status_code == 404, path
+        assert "<html>" not in r.text, path
+
+
+def test_spa_unknown_paths_redirect_to_app_root(client, settings):
+    make_dist(settings)
+    # Location は相対パスなので, /chilingo/ を外して転送するプロキシの下でも /chilingo/ に戻る
+    for path, loc in [("/foo", "./"), ("/foo/", "../"), ("/foo/bar", "../"), ("/foo/bar/", "../../"), ("/a/b/c", "../../")]:
+        r = client.get(path, follow_redirects=False)
+        assert r.status_code == 302, path
+        assert r.headers["location"] == loc, path
+    # 相対の Location を解決すると根元に戻る
+    from urllib.parse import urljoin
+
+    for prefix in ("http://x/", "http://x/chilingo/"):
+        for path in ("foo", "foo/", "foo/bar", "foo/bar/", "a/b/c"):
+            loc = client.get("/" + path, follow_redirects=False).headers["location"]
+            assert urljoin(prefix + path, loc) == prefix, (prefix, path)
+    r = client.get("/foo/bar")  # リダイレクトを辿ると index.html
+    assert r.status_code == 200 and "app" in r.text
 
 
 def test_merge_keeps_same_zh_with_different_reading(client, auth):

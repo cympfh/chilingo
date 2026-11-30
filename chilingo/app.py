@@ -10,7 +10,7 @@ from typing import Literal
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from . import transfer
@@ -200,15 +200,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str):
-        if path.startswith("api/"):
+        segments = path.split("/")
+        # 無い API と静的ファイルは 404 にする. index.html を返すと, ブラウザが HTML を JS として読んで画面が真っ白になる
+        if "api" in segments or "assets" in segments[:-1] or "." in segments[-1]:
+            target = (static / path).resolve()
+            if "api" not in segments and target.is_file() and static.resolve() in target.parents:
+                return static_file(path, target)
             raise HTTPException(404)
         if not (static / "index.html").exists():
             return JSONResponse({"detail": "フロントエンドがビルドされていません (frontend/ で npm run build)"}, status_code=404)
-        target = (static / path).resolve()
-        if path and target.is_file() and static.resolve() in target.parents:
-            cache = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
-            return FileResponse(target, headers={"Cache-Control": cache})
-        return FileResponse(static / "index.html", headers={"Cache-Control": "no-cache"})
+        if path == "":
+            return FileResponse(static / "index.html", headers={"Cache-Control": "no-cache"})
+        # 画面はハッシュ (#test) だけで切り替えるので, それ以外のパスはアプリの根元へ戻す.
+        # 相対パスで返すので, /chilingo/ のような接頭辞を外して転送するプロキシの下でも根元に戻る.
+        # foo -> ./, foo/bar -> ../, foo/bar/ -> ../../
+        depth = path.count("/")
+        return RedirectResponse("../" * depth or "./", status_code=302)
+
+    def static_file(path: str, target: Path) -> FileResponse:
+        cache = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
+        return FileResponse(target, headers={"Cache-Control": cache})
 
     return app
 
