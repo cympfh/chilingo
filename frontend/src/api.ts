@@ -64,6 +64,8 @@ export const api = {
       completed: { index: number; zh: string; pinyin: string; ja: string }[];
       examples: Example[];
     }>("api/ai/fill", { method: "POST", body: JSON.stringify(body) }),
+  aiJa: (zh: string, sentence = false) =>
+    request<{ ja: string }>("api/ai/fill", { method: "POST", body: JSON.stringify({ zh, mode: "ja", sentence }) }),
   importFile: (file: File, mode: "merge" | "replace") => {
     const fd = new FormData();
     fd.append("file", file);

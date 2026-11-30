@@ -399,3 +399,109 @@ def test_complete_http_error_logs_status_only(monkeypatch, caplog):
     text = "\n".join(r.getMessage() for r in caplog.records)
     assert "401" in text
     assert "secret-error-body-should-not-be-logged" not in text
+
+
+def test_fill_ja_mode_success(client, auth, monkeypatch):
+    seen = {}
+
+    def reply(api_key, messages, timeout=90.0, response_format=None):  # noqa: ARG001
+        seen["key"] = api_key
+        seen["user"] = messages[1]["content"]
+        seen["system"] = messages[0]["content"]
+        seen["format"] = response_format
+        return json.dumps({"ja": "ケーキ"})
+
+    monkeypatch.setattr(ai, "complete", reply)
+    r = client.post("/api/ai/fill", json={"zh": "蛋糕", "mode": "ja"}, headers=auth)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"ja": "ケーキ"}
+    assert "examples" not in r.json() and "completed" not in r.json()
+    assert seen["key"] == "test-xai-key"
+    assert "単語" in seen["user"] and "蛋糕" in seen["user"]
+    assert seen["format"]["type"] == "json_schema"
+    assert seen["format"]["json_schema"]["name"] == "ja_only"
+
+
+def test_fill_ja_mode_sentence(client, auth, monkeypatch):
+    def reply(_api_key, messages, timeout=90.0, response_format=None):  # noqa: ARG001
+        assert "例文" in messages[1]["content"]
+        return json.dumps({"ja": "ケーキが食べたい。"})
+
+    monkeypatch.setattr(ai, "complete", reply)
+    r = client.post(
+        "/api/ai/fill",
+        json={"zh": "我想吃蛋糕。", "mode": "ja", "sentence": True},
+        headers=auth,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json() == {"ja": "ケーキが食べたい。"}
+
+
+def test_fill_ja_mode_needs_token(client):
+    assert client.post("/api/ai/fill", json={"zh": "蛋糕", "mode": "ja"}).status_code == 401
+
+
+def test_fill_ja_mode_no_key(tmp_path):
+    s = Settings(data_dir=tmp_path, token=TOKEN, seed_url="", static_dir=tmp_path, xai_api_key="")
+    with TestClient(create_app(s)) as c:
+        r = c.post("/api/ai/fill", json={"zh": "蛋糕", "mode": "ja"}, headers={"Authorization": f"Bearer {TOKEN}"})
+        assert r.status_code == 503
+
+
+def test_fill_ja_mode_empty_zh(client, auth, monkeypatch):
+    monkeypatch.setattr(ai, "complete", lambda *_a, **_k: json.dumps({"ja": "x"}))
+    assert client.post("/api/ai/fill", json={"zh": "  ", "mode": "ja"}, headers=auth).status_code == 422
+    assert client.post("/api/ai/fill", json={"zh": "", "mode": "ja"}, headers=auth).status_code == 422
+
+
+def test_fill_ja_mode_error_is_502(client, auth, monkeypatch):
+    def boom(*_a, **_k):
+        raise ai.AiError("AI への接続がタイムアウトしました")
+
+    monkeypatch.setattr(ai, "complete", boom)
+    r = client.post("/api/ai/fill", json={"zh": "蛋糕", "mode": "ja"}, headers=auth)
+    assert r.status_code == 502
+    assert r.json()["detail"] == "AI への接続がタイムアウトしました"
+
+
+def test_fill_ja_mode_clips(client, auth, monkeypatch):
+    monkeypatch.setattr(ai, "complete", lambda *_a, **_k: json.dumps({"ja": "あ" * 600}))
+    r = client.post("/api/ai/fill", json={"zh": "蛋糕", "mode": "ja"}, headers=auth)
+    assert r.status_code == 200
+    assert r.json()["ja"] == "あ" * 500
+
+    monkeypatch.setattr(ai, "complete", lambda *_a, **_k: json.dumps({"ja": "い" * 1200}))
+    r = client.post("/api/ai/fill", json={"zh": "我想吃蛋糕。", "mode": "ja", "sentence": True}, headers=auth)
+    assert r.status_code == 200
+    assert r.json()["ja"] == "い" * 1000
+
+
+def test_fill_ja_mode_request_body_shape(client, auth, monkeypatch):
+    seen = {}
+
+    class Resp:
+        def read(self):
+            return json.dumps({"choices": [{"message": {"content": json.dumps({"ja": "ケーキ"})}}]}).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return None
+
+    def urlopen(req, timeout=None):
+        seen["url"] = req.full_url
+        seen["body"] = json.loads(req.data.decode())
+        return Resp()
+
+    monkeypatch.setattr(ai.urllib.request, "urlopen", urlopen)
+    r = client.post("/api/ai/fill", json={"zh": "蛋糕", "mode": "ja"}, headers=auth)
+    assert r.status_code == 200, r.text
+    b = seen["body"]
+    assert seen["url"] == ai.XAI_URL
+    assert b["model"] == "grok-4.7"
+    assert b["reasoning_effort"] == "medium"
+    assert b["response_format"]["type"] == "json_schema"
+    assert b["response_format"]["json_schema"]["name"] == "ja_only"
+    assert b["response_format"]["json_schema"]["strict"] is True
+    assert r.json() == {"ja": "ケーキ"}

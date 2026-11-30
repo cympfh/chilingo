@@ -45,11 +45,13 @@ class AiExampleIn(BaseModel):
 
 
 class AiFillIn(BaseModel):
-    zh: str = Field(min_length=1, max_length=100)
+    zh: str = Field(min_length=1, max_length=500)
     pinyin: str | None = Field(default=None, max_length=300)
     ja: str | None = Field(default=None, max_length=500)
     examples: list[AiExampleIn] = Field(default_factory=list, max_length=50)
     n: int = Field(default=3, ge=1, le=8)
+    mode: Literal["fill", "ja"] = "fill"
+    sentence: bool = False
 
 
 class StarsIn(BaseModel):
@@ -200,6 +202,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not zh:
             raise HTTPException(422, "漢字を入力してください")
         try:
+            if body.mode == "ja":
+                return ai.fill_ja(api_key=settings.xai_api_key, zh=zh, sentence=body.sentence)
             return ai.fill(
                 api_key=settings.xai_api_key,
                 zh=zh,
