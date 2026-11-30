@@ -1,4 +1,4 @@
-"""SQLite に単語帳と星を保存する."""
+"""SQLite に単語帳と星, 覚えたフラグを保存する."""
 
 import sqlite3
 import threading
@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS words (
     pinyin TEXT NOT NULL,
     ja TEXT NOT NULL,
     stars INTEGER NOT NULL DEFAULT 0 CHECK (stars BETWEEN 0 AND 3),
+    memorized INTEGER NOT NULL DEFAULT 0 CHECK (memorized IN (0, 1)),
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
@@ -26,6 +27,19 @@ CREATE TABLE IF NOT EXISTS examples (
 );
 CREATE INDEX IF NOT EXISTS examples_word ON examples(word_id, position);
 """
+
+
+def to_bool(v: Any) -> bool:
+    """JSON の true/false のほか, TOML や手書きの 1/0, "true"/"false" も受け付ける."""
+    if isinstance(v, str):
+        return v.strip().lower() in ("1", "true", "yes", "on")
+    return bool(v)
+
+
+def _row(r: sqlite3.Row) -> dict:
+    d = dict(r)
+    d["memorized"] = bool(d.get("memorized", 0))
+    return d
 
 
 def clamp_stars(n: Any) -> int:
@@ -46,7 +60,17 @@ class DB:
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.execute("PRAGMA journal_mode = WAL")
         self._conn.executescript(SCHEMA)
+        self._migrate()
         self._lock = threading.RLock()
+
+    def _migrate(self) -> None:
+        """古い DB に足りない列を足す. memorized 列は後から増えた."""
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(words)")}
+        if "memorized" not in cols:
+            self._conn.execute(
+                "ALTER TABLE words ADD COLUMN memorized INTEGER NOT NULL DEFAULT 0 CHECK (memorized IN (0, 1))"
+            )
+            self._conn.commit()
 
     @contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:
@@ -79,14 +103,14 @@ class DB:
         with self._lock:
             rows = self._conn.execute("SELECT * FROM words ORDER BY id").fetchall()
             ex = self._examples_for([r["id"] for r in rows])
-        return [{**dict(r), "examples": ex[r["id"]]} for r in rows]
+        return [{**_row(r), "examples": ex[r["id"]]} for r in rows]
 
     def get_word(self, word_id: int) -> dict | None:
         with self._lock:
             r = self._conn.execute("SELECT * FROM words WHERE id = ?", (word_id,)).fetchone()
             if r is None:
                 return None
-            return {**dict(r), "examples": self._examples_for([word_id])[word_id]}
+            return {**_row(r), "examples": self._examples_for([word_id])[word_id]}
 
     def find_same(self, zh: str, pinyin: str) -> int | None:
         """漢字とピンイン (声調と空白を無視) が同じ単語を探す. 同じ漢字で読みが違う単語は別物として扱う."""
@@ -111,8 +135,8 @@ class DB:
     def insert_word(self, w: dict) -> int:
         with self.tx() as c:
             cur = c.execute(
-                "INSERT INTO words (zh, pinyin, ja, stars) VALUES (?, ?, ?, ?)",
-                (w["zh"], w["pinyin"], w["ja"], clamp_stars(w.get("stars", 0))),
+                "INSERT INTO words (zh, pinyin, ja, stars, memorized) VALUES (?, ?, ?, ?, ?)",
+                (w["zh"], w["pinyin"], w["ja"], clamp_stars(w.get("stars", 0)), int(to_bool(w.get("memorized", False)))),
             )
             wid = cur.lastrowid
             self._set_examples(c, wid, w.get("examples") or [])
@@ -123,6 +147,8 @@ class DB:
         fields = {k: w[k] for k in ("zh", "pinyin", "ja") if k in w}
         if "stars" in w:
             fields["stars"] = clamp_stars(w["stars"])
+        if "memorized" in w:
+            fields["memorized"] = int(to_bool(w["memorized"]))
         with self.tx() as c:
             if c.execute("SELECT 1 FROM words WHERE id = ?", (word_id,)).fetchone() is None:
                 return False
@@ -143,6 +169,14 @@ class DB:
             if cur.rowcount == 0:
                 return None
         return s
+
+    def set_memorized(self, word_id: int, memorized: Any) -> bool | None:
+        m = to_bool(memorized)
+        with self.tx() as c:
+            cur = c.execute("UPDATE words SET memorized = ? WHERE id = ?", (int(m), word_id))
+            if cur.rowcount == 0:
+                return None
+        return m
 
     def delete_word(self, word_id: int) -> bool:
         with self.tx() as c:

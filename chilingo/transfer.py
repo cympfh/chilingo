@@ -7,7 +7,7 @@ import json
 import tomllib
 from typing import Any
 
-from .db import DB, clamp_stars
+from .db import DB, clamp_stars, to_bool
 from .pinyin import to_pinyin
 
 FORMAT = "chilingo/v2"
@@ -24,6 +24,7 @@ def export_data(db: DB) -> dict:
             "pinyin": w["pinyin"],
             "ja": w["ja"],
             "stars": w["stars"],
+            "memorized": w["memorized"],
             "examples": w["examples"],
         }
         for w in db.list_words()
@@ -84,6 +85,8 @@ def normalize_word(it: Any, index: int = 0) -> dict:
     }
     if "stars" in it:
         out["stars"] = clamp_stars(it["stars"])
+    if "memorized" in it:
+        out["memorized"] = to_bool(it["memorized"])
     return out
 
 

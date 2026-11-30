@@ -214,3 +214,89 @@ ja = "香港の挨拶"
     r = client.post("/api/import", files={"file": ("x.json", blob)}, headers=auth)
     assert r.json() == {"added": 0, "updated": 2, "total": 2}
     assert sorted(w["ja"] for w in client.get("/api/words").json()) == ["台湾の挨拶", "香港の挨拶"]
+
+
+# ---- 覚えたフラグ ----
+
+
+def test_memorized_flag(client, auth):
+    w = add(client, auth, zh="你好", ja="こんにちは")
+    assert w["memorized"] is False
+    url = f"/api/words/{w['id']}/memorized"
+    assert client.put(url, json={"memorized": True}).status_code == 401
+    r = client.put(url, json={"memorized": True}, headers=auth)
+    assert r.json() == {"id": w["id"], "memorized": True}
+    assert client.get(f"/api/words/{w['id']}").json()["memorized"] is True
+    assert client.put("/api/words/9999/memorized", json={"memorized": True}, headers=auth).status_code == 404
+    assert client.put(url, json={"memorized": "maybe"}, headers=auth).status_code == 422
+    # 星とは別物: 星を変えても覚えたは変わらない
+    client.put(f"/api/words/{w['id']}/stars", json={"stars": 2}, headers=auth)
+    got = client.get(f"/api/words/{w['id']}").json()
+    assert got["memorized"] is True and got["stars"] == 2
+    # 編集で memorized を省くと今の値を保つ. 指定すれば変わる
+    assert client.put(f"/api/words/{w['id']}", json={"zh": "你好", "ja": "やあ"}, headers=auth).json()["memorized"] is True
+    assert client.put(f"/api/words/{w['id']}", json={"zh": "你好", "memorized": False}, headers=auth).json()["memorized"] is False
+    assert add(client, auth, zh="谢谢", memorized=True)["memorized"] is True
+
+
+def test_test_pool_filters(client, auth):
+    a = add(client, auth, zh="一", stars=2, memorized=True)
+    b = add(client, auth, zh="二", stars=1)
+    c = add(client, auth, zh="三")
+    d = add(client, auth, zh="四", stars=3, memorized=False)
+
+    def ids(**params):
+        return [w["id"] for w in client.get("/api/words", params=params).json()]
+
+    assert ids() == [a["id"], b["id"], c["id"], d["id"]]
+    assert ids(memorized="true") == [a["id"]]
+    assert ids(memorized="false") == [b["id"], c["id"], d["id"]]
+    assert ids(min_stars=1) == [a["id"], b["id"], d["id"]]
+    # 星付きだけ かつ まだ覚えていないものだけ
+    assert ids(min_stars=1, memorized="false") == [b["id"], d["id"]]
+    assert ids(min_stars=2, memorized="false", sort="stars") == [d["id"]]
+
+
+def test_memorized_export_import(client, auth):
+    w = add(client, auth, zh="老虎", ja="トラ", memorized=True)
+    data = client.get("/api/export").json()
+    assert data["words"][0]["memorized"] is True
+    # merge: ファイルに memorized が無ければ (v1 TOML) 今の値を保つ
+    client.post("/api/import", files={"file": ("v1.toml", '[[items]]\nzh = "老虎"\npinyin = "lǎohǔ"\nja = "トラ!"\n')}, headers=auth)
+    got = client.get(f"/api/words/{w['id']}").json()
+    assert got["memorized"] is True and got["ja"] == "トラ!"
+    # merge: ファイルにあればその値にする
+    data["words"][0]["memorized"] = False
+    client.post("/api/import", files={"file": ("e.json", json.dumps(data))}, headers=auth)
+    assert client.get(f"/api/words/{w['id']}").json()["memorized"] is False
+    # replace でも保たれる. TOML の 1/0 も受け付ける
+    toml = '[[items]]\nzh = "猫"\nja = "ネコ"\nmemorized = 1\n'
+    client.post("/api/import?mode=replace", files={"file": ("x.toml", toml)}, headers=auth)
+    ws = client.get("/api/words").json()
+    assert [(x["zh"], x["memorized"]) for x in ws] == [("猫", True)]
+
+
+def test_migrates_db_without_memorized_column(tmp_path):
+    import sqlite3
+
+    from chilingo.db import DB
+
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.executescript(
+        """
+        CREATE TABLE words (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, zh TEXT NOT NULL, pinyin TEXT NOT NULL, ja TEXT NOT NULL,
+            stars INTEGER NOT NULL DEFAULT 0 CHECK (stars BETWEEN 0 AND 3),
+            created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT ''
+        );
+        INSERT INTO words (zh, pinyin, ja, stars) VALUES ('你好', 'nǐhǎo', 'こんにちは', 2);
+        """
+    )
+    con.commit()
+    con.close()
+    db = DB(path)
+    [w] = db.list_words()
+    assert w["memorized"] is False and w["stars"] == 2
+    assert db.set_memorized(w["id"], True) is True
+    assert DB(path).get_word(w["id"])["memorized"] is True  # 二度目に開いても壊れない

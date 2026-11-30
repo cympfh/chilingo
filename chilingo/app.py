@@ -33,11 +33,16 @@ class WordIn(BaseModel):
     pinyin: str | None = Field(default=None, max_length=300)
     ja: str = Field(default="", max_length=500)
     stars: int | None = None
+    memorized: bool | None = None
     examples: list[ExampleIn] = Field(default_factory=list, max_length=50)
 
 
 class StarsIn(BaseModel):
     stars: int
+
+
+class MemorizedIn(BaseModel):
+    memorized: bool
 
 
 def seed_from_url(db: DB, url: str) -> dict:
@@ -99,8 +104,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         q: str = "",
         min_stars: int = Query(0, ge=0, le=3),
         sort: Literal["id", "stars"] = "id",
+        memorized: bool | None = None,
     ):
         words = [w for w in db.list_words() if w["stars"] >= min_stars]
+        if memorized is not None:
+            words = [w for w in words if w["memorized"] == memorized]
         if q.strip():
             nq = normalize(q)
             nq_py = "".join(c for c in nq if not c.isdigit())
@@ -143,6 +151,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if s is None:
             raise HTTPException(404, "単語がありません")
         return {"id": word_id, "stars": s}
+
+    @app.put("/api/words/{word_id}/memorized", dependencies=auth)
+    def set_memorized(word_id: int, body: MemorizedIn):
+        m = db.set_memorized(word_id, body.memorized)
+        if m is None:
+            raise HTTPException(404, "単語がありません")
+        return {"id": word_id, "memorized": m}
 
     @app.get("/api/pinyin")
     def pinyin(text: str = Query(..., max_length=500), sentence: bool = False):

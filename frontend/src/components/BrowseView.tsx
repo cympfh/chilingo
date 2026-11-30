@@ -3,24 +3,31 @@ import { matches, shuffle } from "../search";
 import type { Word } from "../types";
 import { SearchIcon, ShuffleIcon, XIcon } from "./Icons";
 import { Pinyin } from "./Speaker";
+import { Memorized } from "./Memorized";
 import { Stars } from "./Stars";
 import { Segmented } from "./Segmented";
 
 export type Sort = "order" | "random" | "stars";
+type MemFilter = "all" | "todo" | "done";
 
 export function BrowseView({
   words,
   onOpen,
   onStars,
+  onMemorized,
 }: {
   words: Word[];
   onOpen: (ids: number[], index: number) => void;
   onStars: (w: Word, n: number) => void;
+  onMemorized: (w: Word, v: boolean) => void;
 }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>(() => (localStorage.getItem("chilingo.sort") as Sort) || "order");
   const [minStars, setMinStars] = useState(0);
+  const [mem, setMem] = useState<MemFilter>(() => (localStorage.getItem("chilingo.mem") as MemFilter) || "all");
   const [seed, setSeed] = useState(0);
+
+  useEffect(() => localStorage.setItem("chilingo.mem", mem), [mem]);
 
   useEffect(() => localStorage.setItem("chilingo.sort", sort), [sort]);
 
@@ -34,8 +41,13 @@ export function BrowseView({
     if (sort === "random") xs = randomOrder.map((id) => byId.get(id)!).filter(Boolean);
     else if (sort === "stars") xs = [...words].sort((a, b) => b.stars - a.stars || a.id - b.id);
     else xs = words;
-    return xs.filter((w) => w.stars >= minStars && matches(w, query));
-  }, [words, sort, randomOrder, minStars, query]);
+    return xs.filter(
+      (w) =>
+        w.stars >= minStars &&
+        (mem === "all" || w.memorized === (mem === "done")) &&
+        matches(w, query),
+    );
+  }, [words, sort, randomOrder, minStars, mem, query]);
 
   const ids = list.map((w) => w.id);
 
@@ -86,6 +98,15 @@ export function BrowseView({
               { value: "3", label: "★3" },
             ]}
           />
+          <Segmented
+            value={mem}
+            onChange={setMem}
+            options={[
+              { value: "all", label: "全部" },
+              { value: "todo", label: "まだ" },
+              { value: "done", label: "覚えた" },
+            ]}
+          />
           <span className="ml-auto text-sm text-muted">{list.length} 語</span>
         </div>
       </div>
@@ -109,7 +130,10 @@ export function BrowseView({
                 </div>
                 <Pinyin pinyin={w.pinyin} zh={w.zh} size="sm" className="mt-1.5" />
                 <p className="mt-1.5 line-clamp-2">{w.ja}</p>
-                {w.examples.length > 0 && <p className="mt-auto pt-2 text-xs text-muted">例文 {w.examples.length}</p>}
+                <div className="mt-auto flex items-center justify-between gap-2 pt-2.5">
+                  <span className="text-xs text-muted">{w.examples.length > 0 ? `例文 ${w.examples.length}` : ""}</span>
+                  <Memorized value={w.memorized} onChange={(v) => onMemorized(w, v)} size="sm" />
+                </div>
               </div>
             </li>
           ))}

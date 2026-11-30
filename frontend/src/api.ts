@@ -46,6 +46,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ stars }),
     }),
+  memorized: (id: number, memorized: boolean) =>
+    request<{ id: number; memorized: boolean }>(`/api/words/${id}/memorized`, {
+      method: "PUT",
+      body: JSON.stringify({ memorized }),
+    }),
   pinyin: (text: string, sentence = false) =>
     request<{ pinyin: string }>(
       `/api/pinyin?text=${encodeURIComponent(text)}&sentence=${sentence}`,

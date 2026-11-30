@@ -57,6 +57,17 @@ export default function App() {
     }
   };
 
+  const onMemorized = async (w: Word, v: boolean) => {
+    if (!token) return needToken();
+    setWords((ws) => ws?.map((x) => (x.id === w.id ? { ...x, memorized: v } : x)) ?? ws);
+    try {
+      await api.memorized(w.id, v);
+    } catch (e) {
+      setWords((ws) => ws?.map((x) => (x.id === w.id ? { ...x, memorized: w.memorized } : x)) ?? ws);
+      setToast((e as Error).message);
+    }
+  };
+
   const onEdit = (w: Word | "new") => (token ? setEditing(w) : needToken());
 
   return (
@@ -108,9 +119,9 @@ export default function App() {
             <p className="mt-2 text-muted">右上の「登録」か, 設定のインポートから追加してください</p>
           </div>
         ) : mode === "browse" ? (
-          <BrowseView words={words} onOpen={(ids, index) => setViewer({ ids, index })} onStars={onStars} />
+          <BrowseView words={words} onOpen={(ids, index) => setViewer({ ids, index })} onStars={onStars} onMemorized={onMemorized} />
         ) : (
-          <TestView words={words} onStars={onStars} onEdit={onEdit} />
+          <TestView words={words} onStars={onStars} onMemorized={onMemorized} canWrite={!!token} onEdit={onEdit} />
         )}
       </main>
 
@@ -122,6 +133,7 @@ export default function App() {
           setIndex={(index) => setViewer({ ...viewer, index })}
           onClose={() => setViewer(null)}
           onStars={onStars}
+          onMemorized={onMemorized}
           onEdit={onEdit}
         />
       )}

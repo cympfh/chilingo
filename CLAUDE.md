@@ -20,11 +20,12 @@ docker build -t chilingo .   # multi-stage: node build -> python runtime
 ## Architecture
 
 - `chilingo/app.py` `create_app(settings)` builds the app; tests pass a `Settings` with a tmp data dir and `seed_url=""`.
-- Data: SQLite at `$CHILINGO_DATA_DIR/chilingo.db`, tables `words` (zh, pinyin, ja, stars 0..3) and `examples` (word_id, position, zh, pinyin, ja). No localStorage for data; the browser only stores the token and UI prefs.
-- Auth: single bearer token `CHILINGO_TOKEN`. Reads are public; writes (create/update/delete/stars/import) require it. Unset token = read-only.
+- Data: SQLite at `$CHILINGO_DATA_DIR/chilingo.db`, tables `words` (zh, pinyin, ja, stars 0..3, memorized 0/1 returned as bool) and `examples` (word_id, position, zh, pinyin, ja). `DB._migrate()` adds columns missing from older DBs (`memorized` came after the first v2 schema); add new columns the same way. No localStorage for data; the browser only stores the token and UI prefs.
+- Auth: single bearer token `CHILINGO_TOKEN`. Reads are public; writes (create/update/delete/stars/memorized/import) require it. Unset token = read-only.
 - Pinyin: `pypinyin` tone marks; words joined (`nǐhǎo`), examples space-separated. Auto-filled when omitted. Search normalizes away tones, spaces, digits and maps ü/v to u (`chilingo/pinyin.py`, mirrored in `frontend/src/search.ts`).
 - Audio: `/api/tts?text=` -> gTTS zh-cn, cached as `$CHILINGO_DATA_DIR/audio/<md5>.mp3`.
-- Import/export: `chilingo/transfer.py`. Export JSON `{"format": "chilingo/v2", "words": [...]}`. Import accepts that JSON or v1 TOML `[[items]]`. Merge key is (zh, normalized pinyin) because v1 has the same hanzi with different readings.
+- Stars and the memorized flag are independent. `GET /api/words` filters with `min_stars` and `memorized=true|false`; the test pool in the UI combines "star range" with "not memorized only". The test deck is rebuilt only when the filters or the set of word ids change, not when a flag changes mid-round.
+- Import/export: `chilingo/transfer.py`. Fields absent from an import file (stars, memorized, examples) keep their DB values on merge. Export JSON `{"format": "chilingo/v2", "words": [...]}`. Import accepts that JSON or v1 TOML `[[items]]`. Merge key is (zh, normalized pinyin) because v1 has the same hanzi with different readings.
 - First run: if the DB is empty, `$CHILINGO_SEED_URL` (defaults to the v1 Dropbox TOML) is imported. Manual: `python -m chilingo.migrate [URL|FILE] [--replace]`.
 
 ## UI rules

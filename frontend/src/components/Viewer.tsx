@@ -12,6 +12,7 @@ export function Viewer({
   setIndex,
   onClose,
   onStars,
+  onMemorized,
   onEdit,
 }: {
   words: Word[];
@@ -20,6 +21,7 @@ export function Viewer({
   setIndex: (i: number) => void;
   onClose: () => void;
   onStars: (w: Word, n: number) => void;
+  onMemorized: (w: Word, v: boolean) => void;
   onEdit: (w: Word) => void;
 }) {
   const word = words.find((w) => w.id === ids[index]);
@@ -48,7 +50,7 @@ export function Viewer({
           touch.current = null;
         }}
       >
-        <WordCard key={word.id} word={word} onStars={(s) => onStars(word, s)} onEdit={() => onEdit(word)} />
+        <WordCard key={word.id} word={word} onStars={(s) => onStars(word, s)} onMemorized={(v) => onMemorized(word, v)} onEdit={() => onEdit(word)} />
       </div>
       <div className="mt-6 grid grid-cols-2 gap-3 pb-2">
         <button onClick={() => go(-1)} className="inline-flex items-center justify-center gap-1 rounded-2xl border border-line py-3 font-medium hover:border-accent">

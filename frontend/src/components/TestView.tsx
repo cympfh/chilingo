@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { hanSize, shuffle } from "../search";
 import type { Word } from "../types";
-import { ChevronLeft, EyeIcon, ShuffleIcon } from "./Icons";
+import { CheckIcon, ChevronLeft, EyeIcon, ShuffleIcon } from "./Icons";
 import { Segmented } from "./Segmented";
 import { Pinyin, Speaker } from "./Speaker";
 import { WordCard } from "./WordCard";
@@ -28,23 +28,34 @@ type Item = { id: number; kind: Kind };
 export function TestView({
   words,
   onStars,
+  onMemorized,
+  canWrite,
   onEdit,
 }: {
   words: Word[];
   onStars: (w: Word, n: number) => void;
+  onMemorized: (w: Word, v: boolean) => void;
+  canWrite: boolean;
   onEdit?: (w: Word) => void;
 }) {
   const [minStars, setMinStars] = useState<number>(() => load("chilingo.test.min", 0));
+  const [onlyTodo, setOnlyTodo] = useState<boolean>(() => load("chilingo.test.todo", false));
   const [kinds, setKinds] = useState<Kind[]>(() => load("chilingo.test.kinds", ["zh", "pinyin", "audio", "ja"]));
   const [deck, setDeck] = useState<Item[]>([]);
   const [pos, setPos] = useState(0);
   const [revealed, setRevealed] = useState(false);
 
   useEffect(() => localStorage.setItem("chilingo.test.min", JSON.stringify(minStars)), [minStars]);
+  useEffect(() => localStorage.setItem("chilingo.test.todo", JSON.stringify(onlyTodo)), [onlyTodo]);
   useEffect(() => localStorage.setItem("chilingo.test.kinds", JSON.stringify(kinds)), [kinds]);
 
-  const pool = useMemo(() => words.filter((w) => w.stars >= minStars), [words, minStars]);
-  const poolKey = pool.map((w) => w.id).join(",");
+  const pool = useMemo(
+    () => words.filter((w) => w.stars >= minStars && !(onlyTodo && w.memorized)),
+    [words, minStars, onlyTodo],
+  );
+  // 作り直すのは範囲・出題形式を変えたときと単語が増減したときだけ.
+  // 出題中に星や覚えたを変えても, 今の一周はそのまま続ける
+  const idKey = words.map((w) => w.id).join(",");
 
   const reshuffle = useCallback(() => {
     setDeck(
@@ -54,8 +65,7 @@ export function TestView({
     setRevealed(false);
   }, [pool, kinds]);
 
-  // 範囲や出題形式を変えたら作り直す. 星を変えただけでは作り直さない
-  useEffect(reshuffle, [poolKey, kinds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(reshuffle, [idKey, minStars, onlyTodo, kinds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const item = deck[pos];
   const word = item ? words.find((w) => w.id === item.id) : undefined;
@@ -64,6 +74,10 @@ export function TestView({
   const next = () => {
     setPos((p) => p + 1);
     setRevealed(false);
+  };
+  const mark = (v: boolean) => {
+    if (word) onMemorized(word, v);
+    next();
   };
   const prev = () => {
     setPos((p) => Math.max(0, p - 1));
@@ -103,6 +117,16 @@ export function TestView({
               { value: "3", label: "★3" },
             ]}
           />
+          <button
+            onClick={() => setOnlyTodo((v) => !v)}
+            aria-pressed={onlyTodo}
+            className={`inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-sm font-medium transition ${
+              onlyTodo ? "border-ok/60 bg-ok/15 text-ok" : "border-line text-muted hover:text-fg"
+            }`}
+          >
+            <CheckIcon className="size-4" />
+            まだのものだけ
+          </button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="w-16 text-sm text-muted">出題</span>
@@ -121,7 +145,7 @@ export function TestView({
       </div>
 
       {pool.length === 0 ? (
-        <p className="py-20 text-center text-muted">この範囲には単語がありません. 眺めるモードで星を付けてください</p>
+        <p className="py-20 text-center text-muted">この範囲には単語がありません. 星を付けるか, 範囲を広げてください</p>
       ) : done ? (
         <div className="pop mt-6 rounded-3xl border border-line bg-surface p-10 text-center">
           <p className="text-2xl font-bold">一周しました</p>
@@ -152,6 +176,7 @@ export function TestView({
                   key={`card-${pos}`}
                   word={word}
                   onStars={(n) => onStars(word, n)}
+                  onMemorized={(v) => onMemorized(word, v)}
                   onEdit={onEdit ? () => onEdit(word) : undefined}
                 />
               ) : (
@@ -168,7 +193,22 @@ export function TestView({
               >
                 <ChevronLeft />
               </button>
-              {revealed ? (
+              {revealed && canWrite ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    onClick={() => mark(false)}
+                    className="rounded-2xl border border-line bg-surface py-4 text-lg font-semibold active:scale-[0.98]"
+                  >
+                    まだ
+                  </button>
+                  <button
+                    onClick={() => mark(true)}
+                    className="inline-flex items-center justify-center gap-2 rounded-2xl bg-ok py-4 text-lg font-semibold text-bg shadow-lg shadow-ok/25 active:scale-[0.98]"
+                  >
+                    <CheckIcon /> 覚えた
+                  </button>
+                </div>
+              ) : revealed ? (
                 <button onClick={next} className="rounded-2xl bg-fg py-4 text-lg font-semibold text-bg active:scale-[0.98]">
                   次へ
                 </button>

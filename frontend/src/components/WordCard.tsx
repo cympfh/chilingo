@@ -2,22 +2,28 @@ import { hanSize } from "../search";
 import type { Word } from "../types";
 import { PencilIcon } from "./Icons";
 import { Pinyin } from "./Speaker";
+import { Memorized } from "./Memorized";
 import { Stars } from "./Stars";
 
-/** 単語カード: 漢字, ピンイン, 日本語訳, 星, 例文 */
+/** 単語カード: 漢字, ピンイン, 日本語訳, 星, 覚えた, 例文 */
 export function WordCard({
   word,
   onStars,
+  onMemorized,
   onEdit,
 }: {
   word: Word;
   onStars?: (n: number) => void;
+  onMemorized?: (v: boolean) => void;
   onEdit?: () => void;
 }) {
   return (
     <article className="pop">
       <div className="flex items-start justify-between gap-3">
-        <Stars value={word.stars} onChange={onStars} size="lg" />
+        <div className="flex flex-wrap items-center gap-2">
+          <Stars value={word.stars} onChange={onStars} size="lg" />
+          <Memorized value={word.memorized} onChange={onMemorized} />
+        </div>
         {onEdit && (
           <button
             onClick={onEdit}

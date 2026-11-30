@@ -10,6 +10,7 @@
   --c-accent: #d6363c;
   --c-accent-fg: #ffffff;
   --c-star: #d99a00;
+  --c-ok: #148a4d;
   --c-glow: rgba(214, 54, 60, 0.10);
   color-scheme: light;
 }
@@ -25,6 +26,7 @@
     --c-accent: #ff6369;
     --c-accent-fg: #160608;
     --c-star: #ffc53d;
+    --c-ok: #4cd98a;
     --c-glow: rgba(255, 99, 105, 0.16);
     color-scheme: dark;
   }
@@ -40,6 +42,7 @@
   --color-accent: var(--c-accent);
   --color-accent-fg: var(--c-accent-fg);
   --color-star: var(--c-star);
+  --color-ok: var(--c-ok);
   --font-sans: "Inter", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
   --font-han: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif;
 }

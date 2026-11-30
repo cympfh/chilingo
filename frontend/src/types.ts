@@ -6,6 +6,7 @@ export type Word = {
   pinyin: string;
   ja: string;
   stars: number;
+  memorized: boolean;
   examples: Example[];
   created_at?: string;
   updated_at?: string;
@@ -16,5 +17,6 @@ export type WordInput = {
   pinyin?: string;
   ja: string;
   stars?: number;
+  memorized?: boolean;
   examples: { zh: string; pinyin?: string; ja: string }[];
 };

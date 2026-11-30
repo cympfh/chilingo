@@ -4,6 +4,7 @@ import type { Word, WordInput } from "../types";
 import { Modal } from "./Modal";
 import { PlusIcon, TrashIcon, XIcon } from "./Icons";
 import { Speaker } from "./Speaker";
+import { Memorized } from "./Memorized";
 import { Stars } from "./Stars";
 
 type Ex = { zh: string; pinyin: string; ja: string };
@@ -39,6 +40,7 @@ export function WordForm({
   const [pinyin, setPinyin] = useState(word?.pinyin ?? "");
   const [ja, setJa] = useState(word?.ja ?? "");
   const [stars, setStars] = useState(word?.stars ?? 0);
+  const [memorized, setMemorized] = useState(word?.memorized ?? false);
   const [examples, setExamples] = useState<Ex[]>(word?.examples.map((e) => ({ ...e })) ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -73,6 +75,7 @@ export function WordForm({
       pinyin: pinyin.trim() || undefined,
       ja: ja.trim(),
       stars,
+      memorized,
       examples: examples
         .filter((x) => x.zh.trim())
         .map((x) => ({ zh: x.zh.trim(), pinyin: x.pinyin.trim() || undefined, ja: x.ja.trim() })),
@@ -121,6 +124,7 @@ export function WordForm({
         <div className="flex items-center gap-3">
           <span className="text-sm font-medium">星</span>
           <Stars value={stars} onChange={setStars} />
+          <Memorized value={memorized} onChange={setMemorized} />
         </div>
 
         <div>
