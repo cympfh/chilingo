@@ -1,0 +1,92 @@
+@import "tailwindcss";
+
+:root {
+  --c-bg: #f6f5f1;
+  --c-surface: #ffffff;
+  --c-surface2: #efede7;
+  --c-line: #e0ddd4;
+  --c-fg: #16161a;
+  --c-muted: #55555f;
+  --c-accent: #d6363c;
+  --c-accent-fg: #ffffff;
+  --c-star: #d99a00;
+  --c-ok: #148a4d;
+  --c-glow: rgba(214, 54, 60, 0.10);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --c-bg: #0b0d12;
+    --c-surface: #141821;
+    --c-surface2: #1d2230;
+    --c-line: #2b3245;
+    --c-fg: #f3f4f8;
+    --c-muted: #b9bfcc;
+    --c-accent: #ff6369;
+    --c-accent-fg: #160608;
+    --c-star: #ffc53d;
+    --c-ok: #4cd98a;
+    --c-glow: rgba(255, 99, 105, 0.16);
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--c-bg);
+  --color-surface: var(--c-surface);
+  --color-surface2: var(--c-surface2);
+  --color-line: var(--c-line);
+  --color-fg: var(--c-fg);
+  --color-muted: var(--c-muted);
+  --color-accent: var(--c-accent);
+  --color-accent-fg: var(--c-accent-fg);
+  --color-star: var(--c-star);
+  --color-ok: var(--c-ok);
+  --font-sans: "Inter", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+  --font-han: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif;
+}
+
+html,
+body {
+  background: var(--c-bg);
+  color: var(--c-fg);
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  background-image: radial-gradient(60rem 30rem at 85% -10%, var(--c-glow), transparent 60%);
+  background-attachment: fixed;
+  min-height: 100dvh;
+}
+
+.han {
+  font-family: var(--font-han);
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+input,
+textarea,
+select {
+  font-size: 16px; /* iOS のズームを防ぐ */
+}
+
+@keyframes pop {
+  from { opacity: 0; transform: translateY(6px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
+.pop {
+  animation: pop 0.22s ease-out;
+}
+
+.safe-bottom {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}

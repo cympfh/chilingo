@@ -1,0 +1,144 @@
+import { useEffect, useMemo, useState } from "react";
+import { matches, shuffle } from "../search";
+import type { Word } from "../types";
+import { SearchIcon, ShuffleIcon, XIcon } from "./Icons";
+import { Pinyin } from "./Speaker";
+import { Memorized } from "./Memorized";
+import { Stars } from "./Stars";
+import { Segmented } from "./Segmented";
+
+export type Sort = "order" | "random" | "stars";
+type MemFilter = "all" | "todo" | "done";
+
+export function BrowseView({
+  words,
+  onOpen,
+  onStars,
+  onMemorized,
+}: {
+  words: Word[];
+  onOpen: (ids: number[], index: number) => void;
+  onStars: (w: Word, n: number) => void;
+  onMemorized: (w: Word, v: boolean) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<Sort>(() => (localStorage.getItem("chilingo.sort") as Sort) || "order");
+  const [minStars, setMinStars] = useState(0);
+  const [mem, setMem] = useState<MemFilter>(() => (localStorage.getItem("chilingo.mem") as MemFilter) || "all");
+  const [seed, setSeed] = useState(0);
+
+  useEffect(() => localStorage.setItem("chilingo.mem", mem), [mem]);
+
+  useEffect(() => localStorage.setItem("chilingo.sort", sort), [sort]);
+
+  // ランダム順は, シャッフルを押すか単語が増減したときだけ並べ直す (星を変えても動かない)
+  const idKey = words.map((w) => w.id).join(",");
+  const randomOrder = useMemo(() => shuffle(words.map((w) => w.id)), [idKey, seed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const list = useMemo(() => {
+    const byId = new Map(words.map((w) => [w.id, w]));
+    let xs: Word[];
+    if (sort === "random") xs = randomOrder.map((id) => byId.get(id)!).filter(Boolean);
+    else if (sort === "stars") xs = [...words].sort((a, b) => b.stars - a.stars || a.id - b.id);
+    else xs = words;
+    return xs.filter(
+      (w) =>
+        w.stars >= minStars &&
+        (mem === "all" || w.memorized === (mem === "done")) &&
+        matches(w, query),
+    );
+  }, [words, sort, randomOrder, minStars, mem, query]);
+
+  const ids = list.map((w) => w.id);
+
+  return (
+    <div>
+      <div className="sticky top-14 z-20 -mx-4 border-b border-line/70 bg-bg/85 px-4 pb-3 pt-3 backdrop-blur-xl sm:top-16">
+        <label className="flex items-center gap-2 rounded-2xl border border-line bg-surface px-3.5 py-2.5 focus-within:border-accent">
+          <SearchIcon className="size-5 text-muted" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="漢字, ピンイン (声調なしで OK), 日本語で検索"
+            className="w-full bg-transparent outline-none placeholder:text-muted"
+            enterKeyHint="search"
+          />
+          {query && (
+            <button onClick={() => setQuery("")} className="text-muted hover:text-fg" aria-label="検索を消す">
+              <XIcon className="size-4" />
+            </button>
+          )}
+        </label>
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          <Segmented
+            value={sort}
+            onChange={setSort}
+            options={[
+              { value: "order", label: "順番" },
+              { value: "random", label: "ランダム" },
+              { value: "stars", label: "星順" },
+            ]}
+          />
+          {sort === "random" && (
+            <button
+              onClick={() => setSeed((s) => s + 1)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-sm hover:border-accent hover:text-accent"
+            >
+              <ShuffleIcon className="size-4" />
+              混ぜ直す
+            </button>
+          )}
+          <Segmented
+            value={String(minStars)}
+            onChange={(v) => setMinStars(Number(v))}
+            options={[
+              { value: "0", label: "すべて" },
+              { value: "1", label: "★1+" },
+              { value: "2", label: "★2+" },
+              { value: "3", label: "★3" },
+            ]}
+          />
+          <Segmented
+            value={mem}
+            onChange={setMem}
+            options={[
+              { value: "all", label: "全部" },
+              { value: "todo", label: "まだ" },
+              { value: "done", label: "覚えた" },
+            ]}
+          />
+          <span className="ml-auto text-sm text-muted">{list.length} 語</span>
+        </div>
+      </div>
+
+      {list.length === 0 ? (
+        <p className="py-20 text-center text-muted">該当する単語がありません</p>
+      ) : (
+        <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {list.map((w, i) => (
+            <li key={w.id}>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => onOpen(ids, i)}
+                onKeyDown={(e) => e.key === "Enter" && onOpen(ids, i)}
+                className="group flex h-full cursor-pointer flex-col rounded-2xl border border-line bg-surface p-4 transition hover:-translate-y-0.5 hover:border-accent/60 hover:shadow-lg hover:shadow-black/10 active:scale-[0.99]"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className={`han font-bold tracking-wide ${[...w.zh].length > 6 ? "text-xl" : "text-3xl"}`}>{w.zh}</span>
+                  <Stars value={w.stars} onChange={(n) => onStars(w, n)} size="sm" />
+                </div>
+                <Pinyin pinyin={w.pinyin} zh={w.zh} size="sm" className="mt-1.5" />
+                <p className="mt-1.5 line-clamp-2">{w.ja}</p>
+                <div className="mt-auto flex items-center justify-between gap-2 pt-2.5">
+                  <span className="text-xs text-muted">{w.examples.length > 0 ? `例文 ${w.examples.length}` : ""}</span>
+                  <Memorized value={w.memorized} onChange={(v) => onMemorized(w, v)} size="sm" />
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
