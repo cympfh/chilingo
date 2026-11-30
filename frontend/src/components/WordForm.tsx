@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../api";
 import type { Word, WordInput } from "../types";
 import { Modal } from "./Modal";
-import { PlusIcon, TrashIcon, XIcon } from "./Icons";
+import { PlusIcon, SparkleIcon, TrashIcon, XIcon } from "./Icons";
 import { Speaker } from "./Speaker";
 import { Memorized } from "./Memorized";
 import { Stars } from "./Stars";
@@ -43,7 +43,16 @@ export function WordForm({
   const [memorized, setMemorized] = useState(word?.memorized ?? false);
   const [examples, setExamples] = useState<Ex[]>(word?.examples.map((e) => ({ ...e })) ?? []);
   const [busy, setBusy] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiEnabled, setAiEnabled] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    api
+      .health()
+      .then((h) => setAiEnabled(!!h.ai))
+      .catch(() => setAiEnabled(false));
+  }, []);
 
   const setEx = (i: number, patch: Partial<Ex>) =>
     setExamples((xs) => xs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
@@ -63,6 +72,37 @@ export function WordForm({
       setEx(i, { pinyin: await api.pinyin(t, true) });
     } catch (e) {
       setError(String((e as Error).message));
+    }
+  };
+
+  const fillWithAi = async () => {
+    const wordZh = zh.trim();
+    if (!wordZh || aiBusy || busy) return;
+    setAiBusy(true);
+    setError("");
+    try {
+      const res = await api.aiFill({
+        zh: wordZh,
+        pinyin: pinyin.trim() || undefined,
+        ja: ja.trim() || undefined,
+        examples: examples
+          .filter((x) => x.zh.trim())
+          .map((x) => ({ zh: x.zh.trim(), pinyin: x.pinyin.trim(), ja: x.ja.trim() })),
+        n: 3,
+      });
+      if (!ja.trim()) {
+        setJa(res.ja);
+      } else if (res.ja && res.ja !== ja.trim() && confirm("日本語訳がすでに入っています。AI の訳で上書きしますか？")) {
+        setJa(res.ja);
+      }
+      setExamples((xs) => {
+        const kept = xs.filter((x) => x.zh.trim() || x.ja.trim() || x.pinyin.trim());
+        return [...kept, ...res.examples];
+      });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setAiBusy(false);
     }
   };
 
@@ -127,6 +167,18 @@ export function WordForm({
           <Memorized value={memorized} onChange={setMemorized} />
         </div>
 
+        {aiEnabled && (
+          <button
+            type="button"
+            onClick={fillWithAi}
+            disabled={busy || aiBusy || !zh.trim()}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-2xl border border-line px-4 py-2.5 text-sm font-medium hover:border-accent hover:text-accent disabled:opacity-50 sm:w-auto"
+          >
+            <SparkleIcon className="size-4" />
+            {aiBusy ? "補完中…" : "AI で補完"}
+          </button>
+        )}
+
         <div>
           <div className="mb-2 flex items-center justify-between">
             <span className="text-sm font-medium">例文</span>
@@ -167,11 +219,11 @@ export function WordForm({
 
         <div className="flex gap-3 pt-1">
           {word && (
-            <button type="button" onClick={del} disabled={busy} className="inline-flex items-center gap-1.5 rounded-2xl border border-line px-4 py-3 text-accent hover:border-accent">
+            <button type="button" onClick={del} disabled={busy || aiBusy} className="inline-flex items-center gap-1.5 rounded-2xl border border-line px-4 py-3 text-accent hover:border-accent">
               <TrashIcon className="size-4" /> 削除
             </button>
           )}
-          <button type="submit" disabled={busy || !zh.trim()} className="flex-1 rounded-2xl bg-accent py-3 font-semibold text-accent-fg disabled:opacity-50">
+          <button type="submit" disabled={busy || aiBusy || !zh.trim()} className="flex-1 rounded-2xl bg-accent py-3 font-semibold text-accent-fg disabled:opacity-50">
             {busy ? "保存中…" : "保存"}
           </button>
         </div>

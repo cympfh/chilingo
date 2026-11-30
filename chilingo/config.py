@@ -14,6 +14,7 @@ class Settings:
     token: str
     seed_url: str
     static_dir: Path
+    xai_api_key: str = ""
 
     @property
     def db_path(self) -> Path:
@@ -35,4 +36,5 @@ def load_settings() -> Settings:
                 str(Path(__file__).resolve().parent.parent / "frontend" / "dist"),
             )
         ),
+        xai_api_key=os.environ.get("XAI_API_KEY", ""),
     )

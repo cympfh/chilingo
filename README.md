@@ -14,9 +14,10 @@
 - 覚えたい単語には星を0〜3個付ける。今と同じ数の星を押すと1つ減る。
 - 星とは別に、単語ごとに覚えたフラグがある。一覧と単語カードの「まだ」「覚えた」のボタンを押すと切り替わる。
 - 単語の登録、編集、削除は Web 画面と API の両方からできる。ピンインを空にして保存すると、pypinyin が声調記号付きで自動で入れる。例文のピンインも同じである。
+- サーバーに `XAI_API_KEY` があるときは、登録・編集画面に「AI で補完」ボタンが出る。押すと grok-4.7 が日本語訳と例文を3つほど提案する。空の日本語訳は自動で入り、すでに入っている場合は上書きするか確認する。例文は末尾に追加されるので、保存する前に直したり消したりできる。キーがないときは、今までどおり手で入力する。
 - 単語帳を JSON にエクスポートし、インポートで戻せる。インポートは v1 の TOML も読む。
 
-閲覧は誰でもできる。登録、編集、削除、星と覚えたフラグの変更、インポートには、環境変数 `CHILINGO_TOKEN` に設定したトークンが要る。Web 画面では右上の歯車からトークンを一度入れると、そのブラウザに保存される。
+閲覧は誰でもできる。登録、編集、削除、星と覚えたフラグの変更、インポート、AI 補完には、環境変数 `CHILINGO_TOKEN` に設定したトークンが要る。Web 画面では右上の歯車からトークンを一度入れると、そのブラウザに保存される。
 
 ## 構成
 
@@ -27,6 +28,7 @@ chilingo/          FastAPI のアプリ
   pinyin.py        ピンインの自動生成と検索用の正規化
   transfer.py      エクスポートとインポート (JSON, v1 TOML)
   tts.py           gTTS の音声とキャッシュ
+  ai.py            xAI (grok-4.7) で日本語訳と例文を補完する
   migrate.py       v1 のデータを取り込むコマンド
 frontend/          React + Vite + TypeScript + Tailwind CSS
 tests/             pytest
@@ -43,6 +45,7 @@ docker build -t chilingo:latest .
 docker run -d --name chilingo --restart unless-stopped \
   -p 8094:8094 \
   -e CHILINGO_TOKEN='長いランダムな文字列' \
+  -e XAI_API_KEY='xai-...' \
   -v chilingo-data:/data \
   chilingo:latest
 ```
@@ -69,6 +72,7 @@ v1 が使っていた `chilingo-audio` ボリュームは v2 では使わない�
 | 変数 | 既定値 | 説明 |
 |---|---|---|
 | `CHILINGO_TOKEN` | なし | 書き込みに使う Bearer トークン。未設定だと書き込みの API はすべて 401 になり、閲覧だけできる |
+| `XAI_API_KEY` | なし | あると、単語の登録・編集で「AI で補完」が使える。xAI の API キー。未設定でもアプリは動く |
 | `CHILINGO_DATA_DIR` | `./data`（Docker では `/data`） | DB と音声キャッシュを置くディレクトリ |
 | `CHILINGO_SEED_URL` | v1 の Dropbox の URL | 起動時に DB が空なら、この URL の単語帳を取り込む。空文字にすると取り込まない |
 | `CHILINGO_STATIC_DIR` | `./frontend/dist`（Docker では `/app/static`） | ビルド済みフロントエンドの場所 |
@@ -93,7 +97,7 @@ v1 の単語帳には、同じ「你好」が閩南語と広東語の読みで2�
 
 | メソッド | パス | 認証 | 内容 |
 |---|---|---|---|
-| GET | `/api/health` | | 単語数と, 書き込みが有効か |
+| GET | `/api/health` | | 単語数と, 書き込みが有効か, AI 補完が使えるか (`ai`) |
 | GET | `/api/auth` | 要 | トークンが正しいか確かめる |
 | GET | `/api/words?q=&min_stars=&memorized=&sort=id\|stars` | | 単語の一覧（例文つき）。`memorized=true` で覚えた単語だけ、`false` でまだの単語だけを返す |
 | GET | `/api/words/{id}` | | 単語1件 |
@@ -103,6 +107,7 @@ v1 の単語帳には、同じ「你好」が閩南語と広東語の読みで2�
 | DELETE | `/api/words/{id}` | 要 | 単語を削除する |
 | PUT | `/api/words/{id}/stars` | 要 | 星を変える。`{"stars": n}`、n は 0〜3 に丸める |
 | PUT | `/api/words/{id}/memorized` | 要 | 覚えたフラグを変える。`{"memorized": true}` |
+| POST | `/api/ai/fill` | 要 | 日本語訳と例文を AI で提案する。`XAI_API_KEY` がないと 503。失敗時は 502 |
 | GET | `/api/pinyin?text=&sentence=` | | ピンインを作る |
 | GET | `/api/tts?text=` | | 発音の mp3（漢字を含む 200 字まで） |
 | GET | `/api/export` | | 単語帳を JSON でダウンロードする |
@@ -116,6 +121,15 @@ curl -X POST http://localhost:8094/api/words \
   -H 'Content-Type: application/json' \
   -d '{"zh": "蛋糕", "ja": "ケーキ", "stars": 1,
        "examples": [{"zh": "我想吃蛋糕。", "ja": "ケーキが食べたい"}]}'
+```
+
+AI 補完は `POST /api/ai/fill` に漢字を渡す。任意で今のピンイン、日本語訳、例文と、欲しい例文の数 `n`（1〜8、既定は 3）も送れる。返る例文のピンインは pypinyin が付ける。この API は書き込みトークンが要る（有料の API を守るため）。
+
+```bash
+curl -X POST http://localhost:8094/api/ai/fill \
+  -H "Authorization: Bearer $CHILINGO_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"zh": "蛋糕", "n": 3}'
 ```
 
 ### エクスポートの形式

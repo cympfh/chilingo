@@ -38,3 +38,7 @@ export const TrashIcon = stroke(["M3 6h18", "M8 6V4h8v2", "M19 6l-1 14H6L5 6"]);
 export const LinkIcon = stroke(["M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7", "M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"]);
 export const CheckIcon = stroke(["M20 6 9 17l-5-5"]);
 export const EyeIcon = stroke(["M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"]);
+export const SparkleIcon = stroke([
+  "M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3Z",
+  "M19 14l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7.7-2Z",
+]);
