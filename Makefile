@@ -1,7 +1,7 @@
 CHILINGO_TOKEN ?= dev
 IMAGE ?= chilingo:latest
 
-.PHONY: dev-api dev-web build-web test migrate docker-build docker-run docker
+.PHONY: dev-api dev-web build-web test check-autoplay migrate docker-build docker-run docker
 
 # 開発: API (8094) と Vite (5173) を別々に起動する. Vite は /api を 8094 に中継する
 dev-api:
@@ -15,6 +15,10 @@ build-web:
 
 test:
 	uv run pytest -q
+
+# フロントをビルドしたあと, /chilingo/ プロキシの下で自動連続再生を headless Chrome で確かめる
+check-autoplay:
+	node tests/check_autoplay.mjs
 
 # v1 の Dropbox の単語帳を ./data/chilingo.db に取り込む
 migrate:

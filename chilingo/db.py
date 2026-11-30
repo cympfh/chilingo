@@ -6,6 +6,7 @@ import sqlite3
 import string
 import threading
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -34,7 +35,9 @@ CREATE INDEX IF NOT EXISTS examples_word ON examples(word_id, position);
 
 
 UID_RE = re.compile(r"^[a-z0-9]{10}$")
+CREATED_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _UID_CHARS = string.ascii_lowercase + string.digits
+_CREATED_BASE = datetime(2000, 1, 1, tzinfo=timezone.utc)
 
 
 def new_uid() -> str:
@@ -44,6 +47,20 @@ def new_uid() -> str:
 
 def valid_uid(v: Any) -> str | None:
     return v if isinstance(v, str) and UID_RE.match(v) else None
+
+
+def valid_created_at(v: Any) -> str | None:
+    """エクスポートと同じ UTC の秒まで (`2000-01-01T00:00:00Z`)."""
+    return v if isinstance(v, str) and CREATED_RE.match(v) else None
+
+
+def created_from_id(wid: int) -> str:
+    """古い行に付ける登録時刻. id が小さいほど早い."""
+    return (_CREATED_BASE + timedelta(seconds=max(0, int(wid)))).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def now_utc() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def to_bool(v: Any) -> bool:
@@ -82,7 +99,7 @@ class DB:
         self._lock = threading.RLock()
 
     def _migrate(self) -> None:
-        """古い DB に足りない列と索引を足す. memorized と uid の列は後から増えた.
+        """古い DB に足りない列と索引を足す. memorized, uid, created_at の列は後から増えた.
 
         BEGIN IMMEDIATE で書き込みの鍵を取ってから調べるので, 二つのプロセスが同時に起動しても順番に進む.
         それでも先に列が足されていた場合の duplicate column name は無視する.
@@ -95,6 +112,19 @@ class DB:
                 self._add_column("memorized INTEGER NOT NULL DEFAULT 0 CHECK (memorized IN (0, 1))")
             if "uid" not in cols:
                 self._add_column("uid TEXT")
+            if "created_at" not in cols:
+                # 仮の値を入れてから, すぐ id 順の時刻で置き換える
+                self._add_column("created_at TEXT NOT NULL DEFAULT '2000-01-01T00:00:00Z'")
+                for r in c.execute("SELECT id FROM words ORDER BY id"):
+                    c.execute("UPDATE words SET created_at = ? WHERE id = ?", (created_from_id(r["id"]), r["id"]))
+            else:
+                for r in c.execute("SELECT id, created_at FROM words ORDER BY id"):
+                    if not valid_created_at(r["created_at"]):
+                        c.execute("UPDATE words SET created_at = ? WHERE id = ?", (created_from_id(r["id"]), r["id"]))
+            if "updated_at" not in cols:
+                # SQLite は ALTER で非定数の DEFAULT を付けられないので, 定数を入れてから今の時刻で埋める
+                self._add_column("updated_at TEXT NOT NULL DEFAULT '2000-01-01T00:00:00Z'")
+                c.execute("UPDATE words SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
             # uid が空か形の違う行と, 同じ uid の2行目以降に新しい uid を付けてから, 一意の索引を作る
             rows = c.execute("SELECT id, uid FROM words ORDER BY id").fetchall()
             used = {r["uid"] for r in rows if r["uid"]}
@@ -200,9 +230,10 @@ class DB:
             uid = valid_uid(w.get("uid"))
             if uid is None or c.execute("SELECT 1 FROM words WHERE uid = ?", (uid,)).fetchone():
                 uid = new_uid()
+            created = valid_created_at(w.get("created_at")) or now_utc()
             cur = c.execute(
-                "INSERT INTO words (uid, zh, pinyin, ja, stars, memorized) VALUES (?, ?, ?, ?, ?, ?)",
-                (uid, w["zh"], w["pinyin"], w["ja"], clamp_stars(w.get("stars", 0)), int(to_bool(w.get("memorized", False)))),
+                "INSERT INTO words (uid, zh, pinyin, ja, stars, memorized, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (uid, w["zh"], w["pinyin"], w["ja"], clamp_stars(w.get("stars", 0)), int(to_bool(w.get("memorized", False))), created),
             )
             wid = cur.lastrowid
             self._set_examples(c, wid, w.get("examples") or [])
