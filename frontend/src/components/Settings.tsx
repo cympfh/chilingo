@@ -61,7 +61,7 @@ export function Settings({
       <div className="space-y-4 pb-2">
         <section className={section}>
           <h3 className="font-semibold">トークン</h3>
-          <p className="mt-1 text-sm text-muted">登録, 編集, 削除, 星の変更, インポートに使います. このブラウザに保存します.</p>
+          <p className="mt-1 text-sm text-muted">書き込み用のトークンです. 登録, 編集, 削除, 星の変更, インポートに使います. トークンだけをこのブラウザに保存します (単語はサーバーに保存されます).</p>
           <div className="mt-3 flex gap-2">
             <input
               type="password"

@@ -626,3 +626,115 @@ def test_migration_regenerates_malformed_uids(tmp_path):
     assert ws["四"] == "k3v9q2m7xa"  # 正しい形の1つ目は残す
     assert all(UID_RE.match(u) for u in ws.values()) and len(set(ws.values())) == 5
     assert {w["zh"]: w["uid"] for w in DB(path).list_words()} == ws
+
+
+# ---- 登録時刻と「登録が新しい順」 ----
+
+
+def test_created_at_set_on_insert_and_stable_on_update(client, auth):
+    from chilingo.db import CREATED_RE
+
+    w = add(client, auth, zh="猫", ja="ネコ")
+    assert CREATED_RE.match(w["created_at"])
+    r = client.put(f"/api/words/{w['id']}", json={"zh": "猫", "pinyin": w["pinyin"], "ja": "ねこ"}, headers=auth)
+    assert r.status_code == 200 and r.json()["created_at"] == w["created_at"]
+
+
+def test_sort_created(client, auth):
+    data = {
+        "words": [
+            {"uid": "aaaaaaaaaa", "zh": "一", "ja": "1", "created_at": "2020-01-01T00:00:00Z"},
+            {"uid": "bbbbbbbbbb", "zh": "二", "ja": "2", "created_at": "2024-06-15T12:00:00Z"},
+            {"uid": "cccccccccc", "zh": "三", "ja": "3", "created_at": "2022-12-31T23:59:59Z"},
+        ]
+    }
+    r = client.post("/api/import?mode=replace", files={"file": ("e.json", json.dumps(data))}, headers=auth)
+    assert r.status_code == 200
+    def zhs(**p):
+        return [w["zh"] for w in client.get("/api/words", params=p).json()]
+
+    assert zhs() == ["一", "二", "三"]
+    assert zhs(sort="created") == ["二", "三", "一"]
+    assert zhs(sort="id") == ["一", "二", "三"]
+    assert client.get("/api/words", params={"sort": "nope"}).status_code == 422
+
+
+def test_created_at_export_import_roundtrip(client, auth):
+    data = {
+        "words": [
+            {"uid": "aaaaaaaaaa", "zh": "一", "ja": "1", "created_at": "2020-01-01T00:00:00Z"},
+            {"uid": "bbbbbbbbbb", "zh": "二", "ja": "2", "created_at": "2024-06-15T12:00:00Z"},
+        ]
+    }
+    client.post("/api/import?mode=replace", files={"file": ("e.json", json.dumps(data))}, headers=auth)
+    exp = client.get("/api/export").json()
+    assert [w["created_at"] for w in exp["words"]] == ["2020-01-01T00:00:00Z", "2024-06-15T12:00:00Z"]
+
+    # replace で戻すと登録時刻もそのまま
+    client.post("/api/import?mode=replace", files={"file": ("e.json", json.dumps(exp))}, headers=auth)
+    got = client.get("/api/words").json()
+    assert [(w["uid"], w["zh"], w["created_at"]) for w in got] == [
+        ("aaaaaaaaaa", "一", "2020-01-01T00:00:00Z"),
+        ("bbbbbbbbbb", "二", "2024-06-15T12:00:00Z"),
+    ]
+
+    # merge で既存の単語の created_at は変えない
+    data2 = {
+        "words": [
+            {"uid": "aaaaaaaaaa", "zh": "一", "ja": "いち", "created_at": "1999-01-01T00:00:00Z"},
+            {"uid": "cccccccccc", "zh": "三", "ja": "3", "created_at": "2021-03-01T00:00:00Z"},
+        ]
+    }
+    r = client.post("/api/import", files={"file": ("e.json", json.dumps(data2))}, headers=auth)
+    assert r.json() == {"added": 1, "updated": 1, "total": 3}
+    ws = {w["zh"]: w for w in client.get("/api/words").json()}
+    assert ws["一"]["ja"] == "いち" and ws["一"]["created_at"] == "2020-01-01T00:00:00Z"
+    assert ws["三"]["created_at"] == "2021-03-01T00:00:00Z"
+
+
+def test_import_ignores_invalid_created_at(client, auth):
+    from chilingo.db import CREATED_RE
+
+    data = {"words": [{"uid": "aaaaaaaaaa", "zh": "一", "ja": "1", "created_at": "yesterday"}]}
+    client.post("/api/import?mode=replace", files={"file": ("e.json", json.dumps(data))}, headers=auth)
+    w = client.get("/api/words").json()[0]
+    assert CREATED_RE.match(w["created_at"]) and w["created_at"] != "yesterday"
+
+
+def test_migration_adds_created_at_in_id_order(tmp_path):
+    import sqlite3
+
+    from chilingo.db import CREATED_RE, DB, created_from_id
+
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.executescript(
+        """
+        CREATE TABLE words (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, zh TEXT NOT NULL, pinyin TEXT NOT NULL, ja TEXT NOT NULL,
+            stars INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT INTO words (zh, pinyin, ja) VALUES ('一', 'yī', '1'), ('二', 'èr', '2'), ('三', 'sān', '3');
+        """
+    )
+    con.commit()
+    con.close()
+    ws = DB(path).list_words()
+    assert [w["zh"] for w in ws] == ["一", "二", "三"]
+    assert all(CREATED_RE.match(w["created_at"]) for w in ws)
+    assert [w["created_at"] for w in ws] == [created_from_id(w["id"]) for w in ws]
+    assert ws[0]["created_at"] < ws[1]["created_at"] < ws[2]["created_at"]
+    # 開き直しても変わらない
+    assert [w["created_at"] for w in DB(path).list_words()] == [w["created_at"] for w in ws]
+
+
+def test_migration_fills_empty_created_at(tmp_path):
+    from chilingo.db import CREATED_RE, DB, created_from_id
+
+    path = tmp_path / "empty.db"
+    _old_db(path)
+    ws = DB(path).list_words()
+    assert all(CREATED_RE.match(w["created_at"]) for w in ws)
+    assert [w["created_at"] for w in ws] == [created_from_id(w["id"]) for w in ws]
+    assert [w["created_at"] for w in DB(path).list_words()] == [w["created_at"] for w in ws]

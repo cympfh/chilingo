@@ -1,23 +1,26 @@
 import { useEffect, useMemo, useState } from "react";
+import { unlockAudio } from "../audio";
 import { matches, shuffle } from "../search";
 import type { Word } from "../types";
-import { SearchIcon, ShuffleIcon, XIcon } from "./Icons";
+import { PlayIcon, SearchIcon, ShuffleIcon, XIcon } from "./Icons";
 import { Pinyin } from "./Speaker";
 import { Memorized } from "./Memorized";
 import { Stars } from "./Stars";
 import { Segmented } from "./Segmented";
 
-export type Sort = "order" | "random" | "stars";
+export type Sort = "order" | "created" | "random" | "stars";
 type MemFilter = "all" | "todo" | "done";
 
 export function BrowseView({
   words,
   onOpen,
+  onAutoplay,
   onStars,
   onMemorized,
 }: {
   words: Word[];
   onOpen: (ids: number[], index: number) => void;
+  onAutoplay: (ids: number[], index: number) => void;
   onStars: (w: Word, n: number) => void;
   onMemorized: (w: Word, v: boolean) => void;
 }) {
@@ -40,6 +43,8 @@ export function BrowseView({
     let xs: Word[];
     if (sort === "random") xs = randomOrder.map((id) => byId.get(id)!).filter(Boolean);
     else if (sort === "stars") xs = [...words].sort((a, b) => b.stars - a.stars || a.id - b.id);
+    else if (sort === "created")
+      xs = [...words].sort((a, b) => (b.created_at || "").localeCompare(a.created_at || "") || b.id - a.id);
     else xs = words;
     return xs.filter(
       (w) =>
@@ -75,6 +80,7 @@ export function BrowseView({
             onChange={setSort}
             options={[
               { value: "order", label: "順番" },
+              { value: "created", label: "登録が新しい順" },
               { value: "random", label: "ランダム" },
               { value: "stars", label: "星順" },
             ]}
@@ -107,6 +113,20 @@ export function BrowseView({
               { value: "done", label: "覚えた" },
             ]}
           />
+          {list.length > 0 && (
+            <button
+              type="button"
+              data-testid="autoplay-start"
+              onClick={() => {
+                unlockAudio();
+                onAutoplay(ids, 0);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-sm hover:border-accent hover:text-accent"
+            >
+              <PlayIcon className="size-4" />
+              自動連続再生
+            </button>
+          )}
           <span className="ml-auto text-sm text-muted">{list.length} 語</span>
         </div>
       </div>

@@ -42,3 +42,6 @@ export const SparkleIcon = stroke([
   "M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3Z",
   "M19 14l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7.7-2Z",
 ]);
+export const PlayIcon = stroke(["M7 5v14l12-7Z"]);
+export const PauseIcon = stroke(["M7 5h3v14H7Z", "M14 5h3v14h-3Z"]);
+export const StopIcon = stroke(["M6 6h12v12H6Z"]);

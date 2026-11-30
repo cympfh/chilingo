@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { beginUserPlayback, playUrl, stopAudio } from "../audio";
 import { SpeakerIcon } from "./Icons";
-
-let current: HTMLAudioElement | null = null;
 
 /** 押すと text (漢字) の発音を再生する. ピンインの右に必ず置く */
 export function Speaker({
@@ -18,26 +17,32 @@ export function Speaker({
 }) {
   const [state, setState] = useState<"idle" | "loading" | "playing" | "error">("idle");
   const mounted = useRef(true);
+  const mine = useRef(false);
 
-  const play = () => {
-    current?.pause();
-    const a = new Audio(api.ttsUrl(text));
-    current = a;
+  const play = (fromUser = true) => {
+    if (fromUser) beginUserPlayback();
+    mine.current = true;
     setState("loading");
-    a.onplaying = () => mounted.current && setState("playing");
-    a.onended = () => mounted.current && setState("idle");
-    a.onerror = () => mounted.current && setState("error");
-    a.play().catch((e: DOMException) => {
-      if (!mounted.current) return;
-      setState(e.name === "NotAllowedError" ? "idle" : "error");
+    playUrl(api.ttsUrl(text), {
+      onPlaying: () => {
+        if (mounted.current && mine.current) setState("playing");
+      },
+    }).then((r) => {
+      if (!mounted.current || !mine.current) return;
+      mine.current = false;
+      setState(r === "stopped" ? "idle" : "idle");
     });
   };
 
   useEffect(() => {
     mounted.current = true;
-    if (autoPlay) play();
+    if (autoPlay) play(false);
     return () => {
       mounted.current = false;
+      if (mine.current) {
+        mine.current = false;
+        stopAudio();
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, autoPlay]);
@@ -54,7 +59,7 @@ export function Speaker({
       type="button"
       onClick={(e) => {
         e.stopPropagation();
-        play();
+        play(true);
       }}
       title="発音を聞く"
       aria-label={`${text} の発音を聞く`}

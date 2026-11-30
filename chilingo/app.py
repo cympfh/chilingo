@@ -116,7 +116,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def list_words(
         q: str = "",
         min_stars: int = Query(0, ge=0, le=3),
-        sort: Literal["id", "stars"] = "id",
+        sort: Literal["id", "stars", "created"] = "id",
         memorized: bool | None = None,
     ):
         words = [w for w in db.list_words() if w["stars"] >= min_stars]
@@ -135,6 +135,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ]
         if sort == "stars":
             words.sort(key=lambda w: (-w["stars"], w["id"]))
+        elif sort == "created":
+            # 登録が新しい順. 同じ秒なら id が大きい方を先にする
+            words.sort(key=lambda w: (w.get("created_at") or "", w["id"]), reverse=True)
         return words
 
     @app.get("/api/words/{word_id}")

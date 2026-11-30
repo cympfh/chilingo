@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, getToken } from "./api";
+import { stopAudio } from "./audio";
 import type { Word } from "./types";
 import { BrowseView } from "./components/BrowseView";
 import { GearIcon, PlusIcon } from "./components/Icons";
 import { Segmented } from "./components/Segmented";
 import { Settings } from "./components/Settings";
 import { TestView } from "./components/TestView";
-import { Viewer } from "./components/Viewer";
+import { Viewer, type Autoplay } from "./components/Viewer";
 import { WordForm } from "./components/WordForm";
 
 type Mode = "browse" | "test";
@@ -27,6 +28,7 @@ export default function App() {
   // 単語を読み込んだら開く単語 (#w/<uid>). 開くまではハッシュを書き換えない
   const [pendingUid, setPendingUid] = useState<string | undefined>(() => parseHash().uid);
   const [viewer, setViewer] = useState<{ ids: number[]; index: number } | null>(null);
+  const [autoplay, setAutoplay] = useState<Autoplay>(false);
   const [editing, setEditing] = useState<Word | "new" | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState("");
@@ -59,7 +61,18 @@ export default function App() {
     }
   };
 
+  const stopAutoplay = useCallback(() => {
+    stopAudio();
+    setAutoplay(false);
+  }, []);
+
+  const pauseAutoplay = useCallback(() => {
+    stopAudio();
+    setAutoplay("paused");
+  }, []);
+
   const closeViewer = () => {
+    stopAutoplay();
     if (pushed.current) {
       pushed.current = false;
       history.back(); // popstate でカードを閉じる
@@ -67,6 +80,12 @@ export default function App() {
       setViewer(null);
       history.replaceState(null, "", mode === "test" ? "#test" : "#");
     }
+  };
+
+  const startAutoplay = (ids: number[], index: number) => {
+    if (viewer) setViewer({ ids, index });
+    else openViewer(ids, index);
+    setAutoplay("playing");
   };
 
   // リンク (#w/<uid>) から開いたとき: 単語を読み込んでから開く.
@@ -113,6 +132,8 @@ export default function App() {
       } else {
         pushed.current = false;
         setViewer(null);
+        stopAudio();
+        setAutoplay(false);
       }
     };
     window.addEventListener("popstate", onPop);
@@ -202,7 +223,7 @@ export default function App() {
             <p className="mt-2 text-muted">右上の「登録」か, 設定のインポートから追加してください</p>
           </div>
         ) : mode === "browse" ? (
-          <BrowseView words={words} onOpen={openViewer} onStars={onStars} onMemorized={onMemorized} />
+          <BrowseView words={words} onOpen={openViewer} onAutoplay={startAutoplay} onStars={onStars} onMemorized={onMemorized} />
         ) : (
           <TestView words={words} onStars={onStars} onMemorized={onMemorized} canWrite={!!token} onEdit={onEdit} />
         )}
@@ -214,10 +235,18 @@ export default function App() {
           ids={viewer.ids}
           index={viewer.index}
           setIndex={(index) => setViewer({ ...viewer, index })}
+          autoplay={autoplay}
           onClose={closeViewer}
+          onStopAutoplay={stopAutoplay}
+          onPauseAutoplay={pauseAutoplay}
+          onResumeAutoplay={() => setAutoplay("playing")}
+          onStartAutoplay={() => setAutoplay("playing")}
           onStars={onStars}
           onMemorized={onMemorized}
-          onEdit={onEdit}
+          onEdit={(w) => {
+            stopAutoplay();
+            onEdit(w);
+          }}
         />
       )}
       {editing && (
