@@ -224,7 +224,15 @@ def test_spa_missing_assets_and_api_are_404(client, settings):
 def test_spa_unknown_paths_redirect_to_app_root(client, settings):
     make_dist(settings)
     # Location は相対パスなので, /chilingo/ を外して転送するプロキシの下でも /chilingo/ に戻る
-    for path, loc in [("/foo", "./"), ("/foo/", "../"), ("/foo/bar", "../"), ("/foo/bar/", "../../"), ("/a/b/c", "../../")]:
+    for path, loc in [
+        ("/foo", "./"),
+        ("/foo/", "../"),
+        ("/foo/bar", "../"),
+        ("/foo/bar/", "../../"),
+        ("/a/b/c", "../../"),
+        ("/foo%2Fbar", "./"),  # %2F はブラウザから見ると区切りではない
+        ("/a/foo%2Fbar", "../"),
+    ]:
         r = client.get(path, follow_redirects=False)
         assert r.status_code == 302, path
         assert r.headers["location"] == loc, path
@@ -305,7 +313,7 @@ def test_memorized_export_import(client, auth):
     w = add(client, auth, zh="老虎", ja="トラ", memorized=True)
     data = client.get("/api/export").json()
     assert data["words"][0]["memorized"] is True
-    # merge: ファイルに memorized が無ければ (v1 TOML) 今の値を保つ
+    # merge: ファイルに memorized がなければ (v1 TOML) 今の値を保つ
     client.post("/api/import", files={"file": ("v1.toml", '[[items]]\nzh = "老虎"\npinyin = "lǎohǔ"\nja = "トラ!"\n')}, headers=auth)
     got = client.get(f"/api/words/{w['id']}").json()
     assert got["memorized"] is True and got["ja"] == "トラ!"
@@ -389,14 +397,14 @@ def test_uid_on_merge_import(client, auth):
     assert [(w["uid"], w["zh"]) for w in ws] == [(a["uid"], "老虎儿")]
     # 新しい単語はファイルの uid を使う. 重複や不正な uid は作り直す
     data = {"words": [
-        {"uid": "abc123", "zh": "猫"},
-        {"uid": "abc123", "zh": "狗"},
+        {"uid": "abc1234567", "zh": "猫"},
+        {"uid": "abc1234567", "zh": "狗"},
         {"uid": "bad uid!", "zh": "鱼"},
     ]}
     client.post("/api/import?mode=replace", files={"file": ("e.json", json.dumps(data))}, headers=auth)
     uids = {w["zh"]: w["uid"] for w in client.get("/api/words").json()}
-    assert uids["猫"] == "abc123"
-    assert uids["狗"] not in ("abc123", "") and uids["鱼"] != "bad uid!"
+    assert uids["猫"] == "abc1234567"
+    assert uids["狗"] not in ("abc1234567", "") and uids["鱼"] != "bad uid!"
     assert len(set(uids.values())) == 3
 
 
@@ -421,3 +429,127 @@ def test_migration_adds_uids(tmp_path):
     uids = [w["uid"] for w in DB(path).list_words()]
     assert all(uids) and len(set(uids)) == 2
     assert [w["uid"] for w in DB(path).list_words()] == uids  # 開き直しても変わらない
+
+
+def test_uid_format(client, auth):
+    from chilingo.db import UID_RE, new_uid
+
+    assert all(UID_RE.match(new_uid()) for _ in range(50))
+    assert UID_RE.match(add(client, auth, zh="一")["uid"])
+    for bad in ("abc123", "ABCDEFGHIJ", "abcdefghi-", "abcdefghijk"):
+        assert not UID_RE.match(bad)
+
+
+def test_merge_duplicate_uid_in_file(client, auth):
+    data = {"words": [
+        {"uid": "aaaaaaaaaa", "zh": "猫", "ja": "ネコ"},
+        {"uid": "aaaaaaaaaa", "zh": "狗", "ja": "イヌ"},
+    ]}
+    r = client.post("/api/import", files={"file": ("e.json", json.dumps(data))}, headers=auth)
+    assert r.json()["added"] == 2
+    ws = {w["zh"]: w for w in client.get("/api/words").json()}
+    assert ws["猫"]["uid"] == "aaaaaaaaaa" and ws["猫"]["ja"] == "ネコ"  # 1つ目は上書きされない
+    assert ws["狗"]["uid"] != "aaaaaaaaaa"
+    # DB にすでにある uid が, ファイルの中で2回出てくる場合も同じ
+    data = {"words": [
+        {"uid": "aaaaaaaaaa", "zh": "猫", "ja": "ねこ"},
+        {"uid": "aaaaaaaaaa", "zh": "鱼", "ja": "サカナ"},
+    ]}
+    r = client.post("/api/import", files={"file": ("e.json", json.dumps(data))}, headers=auth)
+    assert r.json() == {"added": 1, "updated": 1, "total": 3}
+    ws = {w["zh"]: w for w in client.get("/api/words").json()}
+    assert ws["猫"]["ja"] == "ねこ" and ws["猫"]["uid"] == "aaaaaaaaaa"
+    assert ws["鱼"]["uid"] not in ("aaaaaaaaaa", ws["狗"]["uid"])
+
+
+def test_merge_uid_wins_over_kanji(client, auth):
+    a = add(client, auth, zh="老虎", ja="トラ")
+    b = add(client, auth, zh="蛋糕", ja="ケーキ")
+    # uid は A, 漢字とピンインは B を指す
+    data = {"words": [{"uid": a["uid"], "zh": "蛋糕", "pinyin": b["pinyin"], "ja": "ケーキ(A)"}]}
+    r = client.post("/api/import", files={"file": ("e.json", json.dumps(data))}, headers=auth)
+    assert r.json() == {"added": 0, "updated": 1, "total": 2}
+    got_a = client.get(f"/api/words/uid/{a['uid']}").json()
+    got_b = client.get(f"/api/words/uid/{b['uid']}").json()
+    assert (got_a["zh"], got_a["ja"]) == ("蛋糕", "ケーキ(A)")
+    assert (got_b["zh"], got_b["ja"]) == ("蛋糕", "ケーキ")
+
+
+def _old_db(path, with_uid_rows=None):
+    import sqlite3
+
+    con = sqlite3.connect(path)
+    cols = ", uid TEXT" if with_uid_rows is not None else ""
+    con.executescript(
+        f"""
+        CREATE TABLE words (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, zh TEXT NOT NULL, pinyin TEXT NOT NULL, ja TEXT NOT NULL,
+            stars INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT ''{cols}
+        );
+        """
+    )
+    rows = with_uid_rows or [("你好", None), ("谢谢", None), ("再见", None)]
+    for zh, uid in rows:
+        if with_uid_rows is None:
+            con.execute("INSERT INTO words (zh, pinyin, ja) VALUES (?, '', '')", (zh,))
+        else:
+            con.execute("INSERT INTO words (zh, pinyin, ja, uid) VALUES (?, '', '', ?)", (zh, uid))
+    con.commit()
+    con.close()
+
+
+def test_migration_fixes_duplicate_and_empty_uids(tmp_path):
+    from chilingo.db import DB
+
+    path = tmp_path / "dup.db"
+    _old_db(path, [("一", "aaaaaaaaaa"), ("二", "aaaaaaaaaa"), ("三", None), ("四", ""), ("五", "bbbbbbbbbb")])
+    ws = {w["zh"]: w["uid"] for w in DB(path).list_words()}
+    assert ws["一"] == "aaaaaaaaaa" and ws["五"] == "bbbbbbbbbb"  # 1つ目と, 正しい uid は残す
+    assert len(set(ws.values())) == 5 and all(ws.values())
+    assert {w["zh"]: w["uid"] for w in DB(path).list_words()} == ws
+
+
+def test_migration_tolerates_duplicate_column(tmp_path):
+    from chilingo.db import DB
+
+    path = tmp_path / "old.db"
+    _old_db(path)
+    db = DB(path)
+    db._add_column("uid TEXT")  # 別のプロセスが先に足していた場合. エラーにしない
+    db._add_column("memorized INTEGER NOT NULL DEFAULT 0")
+    import sqlite3
+
+    try:
+        db._add_column("bad syntax here (")
+    except sqlite3.OperationalError:
+        pass
+    else:
+        raise AssertionError("duplicate column name 以外のエラーは投げる")
+
+
+def test_concurrent_migration(tmp_path):
+    import threading
+
+    from chilingo.db import DB
+
+    for n in range(5):
+        path = tmp_path / f"c{n}.db"
+        _old_db(path)
+        barrier = threading.Barrier(4)
+        errors, dbs = [], []
+
+        def open_db():
+            try:
+                barrier.wait()
+                dbs.append(DB(path))
+            except Exception as e:  # noqa: BLE001
+                errors.append(e)
+
+        ts = [threading.Thread(target=open_db) for _ in range(4)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        assert errors == []
+        uids = [w["uid"] for w in DB(path).list_words()]
+        assert len(uids) == 3 and len(set(uids)) == 3 and all(uids)

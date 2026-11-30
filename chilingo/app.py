@@ -206,9 +206,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     static = settings.static_dir
 
     @app.get("/{path:path}", include_in_schema=False)
-    def spa(path: str):
+    def spa(path: str, request: Request):
         segments = path.split("/")
-        # 無い API と静的ファイルは 404 にする. index.html を返すと, ブラウザが HTML を JS として読んで画面が真っ白になる
+        # 存在しない API と静的ファイルは 404 にする. index.html を返すと, ブラウザが HTML を JS として読んで画面が真っ白になる
         if "api" in segments or "assets" in segments[:-1] or "." in segments[-1]:
             target = (static / path).resolve()
             if "api" not in segments and target.is_file() and static.resolve() in target.parents:
@@ -221,8 +221,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # 画面はハッシュ (#test) だけで切り替えるので, それ以外のパスはアプリの根元へ戻す.
         # 相対パスで返すので, /chilingo/ のような接頭辞を外して転送するプロキシの下でも根元に戻る.
         # foo -> ./, foo/bar -> ../, foo/bar/ -> ../../
-        depth = path.count("/")
+        # 深さはブラウザが見ている URL で数える. path は %2F を / に戻してあるので, 生のパスを使う
+        depth = raw_path(request).count("/")
         return RedirectResponse("../" * depth or "./", status_code=302)
+
+    def raw_path(request: Request) -> str:
+        """アプリの根元から見た, % を戻す前のパス (先頭の / は除く)."""
+        raw = request.scope.get("raw_path") or request.url.path.encode()
+        p = raw.decode("latin-1").split("?", 1)[0]
+        root = request.scope.get("root_path", "")
+        if root and p.startswith(root):
+            p = p[len(root):]
+        return p.lstrip("/")
 
     def static_file(path: str, target: Path) -> FileResponse:
         cache = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"

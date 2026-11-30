@@ -33,7 +33,7 @@ CREATE INDEX IF NOT EXISTS examples_word ON examples(word_id, position);
 """
 
 
-UID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+UID_RE = re.compile(r"^[a-z0-9]{10}$")
 _UID_CHARS = string.ascii_lowercase + string.digits
 
 
@@ -72,7 +72,8 @@ class DB:
         self.path = str(path)
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(self.path, check_same_thread=False)
+        # isolation_level=None: トランザクションは tx() と _migrate() で明示的に始める
+        self._conn = sqlite3.connect(self.path, check_same_thread=False, timeout=30, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.execute("PRAGMA journal_mode = WAL")
@@ -81,24 +82,50 @@ class DB:
         self._lock = threading.RLock()
 
     def _migrate(self) -> None:
-        """古い DB に足りない列を足す. memorized 列は後から増えた."""
-        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(words)")}
-        if "memorized" not in cols:
-            self._conn.execute(
-                "ALTER TABLE words ADD COLUMN memorized INTEGER NOT NULL DEFAULT 0 CHECK (memorized IN (0, 1))"
-            )
-            self._conn.commit()
-        if "uid" not in cols:
-            self._conn.execute("ALTER TABLE words ADD COLUMN uid TEXT")
-        missing = self._conn.execute("SELECT id FROM words WHERE uid IS NULL OR uid = ''").fetchall()
-        for r in missing:
-            self._conn.execute("UPDATE words SET uid = ? WHERE id = ?", (new_uid(), r["id"]))
-        self._conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS words_uid ON words(uid)")
-        self._conn.commit()
+        """古い DB に足りない列と索引を足す. memorized と uid の列は後から増えた.
+
+        BEGIN IMMEDIATE で書き込みの鍵を取ってから調べるので, 二つのプロセスが同時に起動しても順番に進む.
+        それでも先に列が足されていた場合の duplicate column name は無視する.
+        """
+        c = self._conn
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(words)")}
+            if "memorized" not in cols:
+                self._add_column("memorized INTEGER NOT NULL DEFAULT 0 CHECK (memorized IN (0, 1))")
+            if "uid" not in cols:
+                self._add_column("uid TEXT")
+            # uid が空の行と, 同じ uid の2行目以降に新しい uid を付けてから, 一意の索引を作る
+            bad = c.execute(
+                """SELECT id FROM words AS w
+                   WHERE uid IS NULL OR uid = ''
+                      OR EXISTS (SELECT 1 FROM words AS o WHERE o.uid = w.uid AND o.id < w.id)
+                   ORDER BY id"""
+            ).fetchall()
+            used = {r[0] for r in c.execute("SELECT uid FROM words WHERE uid IS NOT NULL")}
+            for r in bad:
+                uid = new_uid()
+                while uid in used:
+                    uid = new_uid()
+                used.add(uid)
+                c.execute("UPDATE words SET uid = ? WHERE id = ?", (uid, r["id"]))
+            c.execute("CREATE UNIQUE INDEX IF NOT EXISTS words_uid ON words(uid)")
+            c.commit()
+        except BaseException:
+            c.rollback()
+            raise
+
+    def _add_column(self, ddl: str) -> None:
+        try:
+            self._conn.execute(f"ALTER TABLE words ADD COLUMN {ddl}")
+        except sqlite3.OperationalError as e:
+            if "duplicate column name" not in str(e):
+                raise
 
     @contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:
         with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
             try:
                 yield self._conn
                 self._conn.commit()
@@ -166,7 +193,7 @@ class DB:
         )
 
     def insert_word(self, w: dict) -> int:
-        """w["uid"] が正しい形で, まだ使われていなければそれを使う. 無ければ新しく作る."""
+        """w["uid"] が正しい形で, まだ使われていなければそれを使う. なければ新しく作る."""
         with self.tx() as c:
             uid = valid_uid(w.get("uid"))
             if uid is None or c.execute("SELECT 1 FROM words WHERE uid = ?", (uid,)).fetchone():

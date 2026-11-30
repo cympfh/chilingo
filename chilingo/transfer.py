@@ -94,15 +94,26 @@ def normalize_word(it: Any, index: int = 0) -> dict:
 
 
 def import_words(db: DB, words: list[dict], mode: str = "merge") -> dict:
-    """mode=merge: uid が同じ単語, 無ければ漢字とピンインが同じ単語を上書きし, どちらも無ければ追加する.
-    上書きでは DB の uid を変えない. mode=replace: 全部消してから入れる. ファイルの uid はそのまま使う."""
+    """mode=merge: uid が同じ単語を上書きする. uid で見つからなければ, 漢字とピンインが同じ単語を上書きする.
+    どちらもなければ追加する. 上書きでは DB の uid を変えない.
+    uid と漢字+ピンインが別の単語を指すときは uid を優先する (漢字+ピンインが同じ単語が2つになることがある).
+    ファイルの中で同じ uid が2回目以降に出てきたら, replace と同じく新しい uid で追加し, 1つ目を上書きしない.
+    mode=replace: 全部消してから入れる. ファイルの uid はそのまま使う."""
     if mode not in ("merge", "replace"):
         raise DataError("mode は merge か replace です")
     added = updated = 0
     if mode == "replace":
         db.delete_all()
+    seen: set[str] = set()
     for w in words:
         wid = None
+        if w.get("uid") in seen:
+            w = {k: v for k, v in w.items() if k != "uid"}  # 2回目以降は新しい uid で追加する
+            db.insert_word(w)
+            added += 1
+            continue
+        if w.get("uid"):
+            seen.add(w["uid"])
         if mode == "merge":
             wid = (db.find_by_uid(w["uid"]) if w.get("uid") else None) or db.find_same(w["zh"], w["pinyin"])
         if wid is None:
@@ -112,7 +123,7 @@ def import_words(db: DB, words: list[dict], mode: str = "merge") -> dict:
             patch = dict(w)
             patch.pop("uid", None)  # 既存の単語の uid は変えない
             if not patch.get("examples"):
-                patch.pop("examples", None)  # 例文の無いファイルで既存の例文を消さない
+                patch.pop("examples", None)  # 例文のないファイルで既存の例文を消さない
             db.update_word(wid, patch)
             updated += 1
     return {"added": added, "updated": updated, "total": db.count()}

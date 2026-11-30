@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, getToken } from "./api";
 import type { Word } from "./types";
 import { BrowseView } from "./components/BrowseView";
@@ -15,7 +15,7 @@ type Mode = "browse" | "test";
 function parseHash(): { mode: Mode; uid?: string } {
   const h = location.hash;
   if (h === "#test") return { mode: "test" };
-  const m = h.match(/^#w\/([A-Za-z0-9_-]+)$/);
+  const m = h.match(/^#w\/([a-z0-9]{10})$/);
   return m ? { mode: "browse", uid: m[1] } : { mode: "browse" };
 }
 
@@ -42,33 +42,81 @@ export default function App() {
   }, []);
 
   useEffect(reload, [reload]);
-  // #w/<uid> の単語を開く
+  // 履歴の扱い: カードを開くときは #w/<uid> を pushState で積む. スマホの「戻る」でカードだけが閉じ,
+  // アプリからは出ない. カードの中で前後に動くときは replaceState で書き換え, 履歴を増やさない.
+  // pushed は「今のカードの履歴を自分で積んだか」. 積んだなら, 閉じるときは history.back() で戻す
+  const pushed = useRef(false);
+  const wordsRef = useRef(words);
+  wordsRef.current = words;
+  const viewerUid = viewer ? words?.find((w) => w.id === viewer.ids[viewer.index])?.uid : undefined;
+
+  const openViewer = (ids: number[], index: number) => {
+    const uid = words?.find((w) => w.id === ids[index])?.uid;
+    setViewer({ ids, index });
+    if (uid) {
+      history.pushState(null, "", `#w/${uid}`);
+      pushed.current = true;
+    }
+  };
+
+  const closeViewer = () => {
+    if (pushed.current) {
+      pushed.current = false;
+      history.back(); // popstate でカードを閉じる
+    } else {
+      setViewer(null);
+      history.replaceState(null, "", mode === "test" ? "#test" : "#");
+    }
+  };
+
+  // リンク (#w/<uid>) から開いたとき: 単語を読み込んでから開く.
+  // 一つ前に # を置いてから積むので, 「戻る」でカードが閉じて一覧に残る
   useEffect(() => {
     if (!pendingUid || !words) return;
     const index = words.findIndex((w) => w.uid === pendingUid);
-    if (index >= 0) setViewer({ ids: words.map((w) => w.id), index });
-    else setToast("リンクの単語が見つかりません");
+    if (index >= 0) {
+      setViewer({ ids: words.map((w) => w.id), index });
+      history.replaceState(null, "", "#");
+      history.pushState(null, "", `#w/${pendingUid}`);
+      pushed.current = true;
+    } else {
+      setToast("リンクの単語が見つかりません");
+      history.replaceState(null, "", "#");
+    }
     setPendingUid(undefined);
   }, [pendingUid, words]);
 
-  // 今の画面をハッシュに書く. カードを開いているときは #w/<uid> にして, そのまま共有できるようにする
-  const viewerUid = viewer && words?.find((w) => w.id === viewer.ids[viewer.index])?.uid;
+  // カードの中で前後に動いたときや, 単語を消して隣に移ったときは, 今の履歴を書き換える
   useEffect(() => {
-    if (pendingUid) return;
-    const hash = viewerUid ? `#w/${viewerUid}` : mode === "test" ? "#test" : "#";
-    if (location.hash !== hash) history.replaceState(null, "", hash);
-  }, [mode, viewerUid, pendingUid]);
+    if (viewerUid && location.hash !== `#w/${viewerUid}`) history.replaceState(null, "", `#w/${viewerUid}`);
+  }, [viewerUid]);
 
-  // アドレス欄でハッシュを書き換えたときや, リンクを踏んだとき
+  // モードを切り替えたとき (カードは開いていない)
   useEffect(() => {
-    const onHash = () => {
+    if (pendingUid || viewer) return;
+    const hash = mode === "test" ? "#test" : "#";
+    if (location.hash !== hash && !(hash === "#" && location.hash === "")) history.replaceState(null, "", hash);
+  }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 「戻る」「進む」と, アドレス欄でハッシュを書き換えたとき. ハッシュの変化は popstate で拾える
+  useEffect(() => {
+    const onPop = () => {
       const h = parseHash();
       setMode(h.mode);
-      if (h.uid) setPendingUid(h.uid);
-      else setViewer(null);
+      if (h.uid) {
+        // 「進む」で戻ってきたカードは自分で積んだものとして扱わない. 閉じるときは書き換える
+        pushed.current = false;
+        setPendingUid(undefined);
+        const ws = wordsRef.current;
+        const index = ws?.findIndex((w) => w.uid === h.uid) ?? -1;
+        if (ws && index >= 0) setViewer({ ids: ws.map((w) => w.id), index });
+      } else {
+        pushed.current = false;
+        setViewer(null);
+      }
     };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
   }, []);
   useEffect(() => {
     if (!toast) return;
@@ -154,7 +202,7 @@ export default function App() {
             <p className="mt-2 text-muted">右上の「登録」か, 設定のインポートから追加してください</p>
           </div>
         ) : mode === "browse" ? (
-          <BrowseView words={words} onOpen={(ids, index) => setViewer({ ids, index })} onStars={onStars} onMemorized={onMemorized} />
+          <BrowseView words={words} onOpen={openViewer} onStars={onStars} onMemorized={onMemorized} />
         ) : (
           <TestView words={words} onStars={onStars} onMemorized={onMemorized} canWrite={!!token} onEdit={onEdit} />
         )}
@@ -166,7 +214,7 @@ export default function App() {
           ids={viewer.ids}
           index={viewer.index}
           setIndex={(index) => setViewer({ ...viewer, index })}
-          onClose={() => setViewer(null)}
+          onClose={closeViewer}
           onStars={onStars}
           onMemorized={onMemorized}
           onEdit={onEdit}
@@ -183,11 +231,11 @@ export default function App() {
           }}
           onDeleted={(id) => {
             setWords((ws) => ws?.filter((x) => x.id !== id) ?? ws);
-            setViewer((v) => {
-              if (!v) return v;
-              const ids = v.ids.filter((x) => x !== id);
-              return ids.length ? { ids, index: Math.min(v.index, ids.length - 1) } : null;
-            });
+            if (viewer) {
+              const ids = viewer.ids.filter((x) => x !== id);
+              if (ids.length) setViewer({ ids, index: Math.min(viewer.index, ids.length - 1) });
+              else closeViewer();
+            }
             setEditing(null);
             setToast("削除しました");
           }}
