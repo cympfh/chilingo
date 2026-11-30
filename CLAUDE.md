@@ -1,61 +1,33 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guidance for coding agents working in this repository.
 
-## Project Overview
+## Project
 
-ChiLingo is a Chinese language learning flashcard application built with Streamlit. The app helps users study Chinese vocabulary by:
-- Fetching a word list from Dropbox
-- Randomizing word order using session state
-- Displaying either Chinese text or playing audio (randomly chosen)
-- Revealing pinyin, pronunciation (mp3), and Japanese translation on button press
+ChiLingo v2: a Chinese vocabulary app. FastAPI + SQLite backend (`chilingo/`), React + Vite + TypeScript + Tailwind v4 frontend (`frontend/`). One Docker container serves `/api/*` and the built SPA on port 8094. User-facing docs are in README.md (Japanese).
 
 ## Commands
 
-### Run the application
 ```bash
-streamlit run main.py
-```
-
-### Install dependencies
-```bash
-uv sync
+uv sync                      # Python deps (incl. dev group: pytest, httpx)
+uv run pytest -q             # backend tests
+make dev-api                 # uvicorn --factory chilingo.app:create_app --reload --port 8094
+make dev-web                 # Vite dev server, proxies /api to 8094
+cd frontend && npm run build # type-check + build to frontend/dist
+docker build -t chilingo .   # multi-stage: node build -> python runtime
 ```
 
 ## Architecture
 
-### Data Source
-Word list is fetched from a public Dropbox link:
-```bash
-curl -L 'https://www.dropbox.com/scl/fi/b1bxhq60uomcnt4s9e0u5/chilingo.toml?rlkey=8nc6em3grkv34p1hlgzuzwuuj&st=6bb6bvf3&dl=0'
-```
+- `chilingo/app.py` `create_app(settings)` builds the app; tests pass a `Settings` with a tmp data dir and `seed_url=""`.
+- Data: SQLite at `$CHILINGO_DATA_DIR/chilingo.db`, tables `words` (zh, pinyin, ja, stars 0..3) and `examples` (word_id, position, zh, pinyin, ja). No localStorage for data; the browser only stores the token and UI prefs.
+- Auth: single bearer token `CHILINGO_TOKEN`. Reads are public; writes (create/update/delete/stars/import) require it. Unset token = read-only.
+- Pinyin: `pypinyin` tone marks; words joined (`nǐhǎo`), examples space-separated. Auto-filled when omitted. Search normalizes away tones, spaces, digits and maps ü/v to u (`chilingo/pinyin.py`, mirrored in `frontend/src/search.ts`).
+- Audio: `/api/tts?text=` -> gTTS zh-cn, cached as `$CHILINGO_DATA_DIR/audio/<md5>.mp3`.
+- Import/export: `chilingo/transfer.py`. Export JSON `{"format": "chilingo/v2", "words": [...]}`. Import accepts that JSON or v1 TOML `[[items]]`. Merge key is (zh, normalized pinyin) because v1 has the same hanzi with different readings.
+- First run: if the DB is empty, `$CHILINGO_SEED_URL` (defaults to the v1 Dropbox TOML) is imported. Manual: `python -m chilingo.migrate [URL|FILE] [--replace]`.
 
-### Data Model
-Words are stored in TOML format:
-```toml
-[[items]]
-zh = "你好"
-pinyin = "nǐ hǎo"
-ja = "こんにちは"
-```
+## UI rules
 
-### Audio Generation
-- Uses gTTS to generate Chinese pronunciation (zh-cn)
-- Audio files are cached to `/tmp/chilingo/*.mp3` to avoid regeneration
-- Files persist across sessions for performance
-
-### State Management
-- `streamlit.cache_data` for word list fetching from Dropbox
-- `streamlit.session_state` for managing randomized word order and current position
-
-### Quiz Flow
-1. Load and cache word list from Dropbox
-2. Randomize order in session state
-3. For each word, randomly choose one of two presentation modes:
-   - Show Chinese text → reveal pinyin, audio, and Japanese translation
-   - Play audio (mp3) → reveal Chinese text, pinyin, and Japanese translation
-
-## Implementation Notes
-
-- Check `/tmp/chilingo/` for existing audio files before generating new ones
-- Audio caching is critical for performance - always verify file existence first
+- Every place that shows pinyin (word and examples) has a speaker button to its right (`<Pinyin>` in `frontend/src/components/Speaker.tsx`).
+- Theme colors are CSS variables in `frontend/src/index.css` with light and dark values. Keep muted text readable on the dark background.

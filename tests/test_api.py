@@ -1,0 +1,216 @@
+import json
+
+V1_TOML = """
+[[items]]
+zh = "鸟笼"
+pinyin = "niǎolóng"
+ja = "鳥かご"
+
+[[items]]
+zh = "蛋糕"
+pinyin = "dàngāo"
+ja = "ケーキ"
+"""
+
+
+def add(client, auth, **kw):
+    r = client.post("/api/words", json=kw, headers=auth)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+# ---- 認証 ----
+
+
+def test_read_is_public(client):
+    assert client.get("/api/words").status_code == 200
+    assert client.get("/api/health").json()["writable"] is True
+
+
+def test_writes_need_token(client, auth):
+    w = add(client, auth, zh="你好", ja="こんにちは")
+    bad = {"Authorization": "Bearer nope"}
+    assert client.post("/api/words", json={"zh": "好"}).status_code == 401
+    assert client.post("/api/words", json={"zh": "好"}, headers=bad).status_code == 401
+    assert client.put(f"/api/words/{w['id']}", json={"zh": "好"}).status_code == 401
+    assert client.delete(f"/api/words/{w['id']}").status_code == 401
+    assert client.put(f"/api/words/{w['id']}/stars", json={"stars": 1}).status_code == 401
+    assert client.post("/api/import", files={"file": ("a.toml", V1_TOML)}).status_code == 401
+    assert client.get("/api/auth").status_code == 401
+    assert client.get("/api/auth", headers=auth).json() == {"ok": True}
+
+
+def test_no_token_configured_disables_writes(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from chilingo.app import create_app
+    from chilingo.config import Settings
+
+    app = create_app(Settings(data_dir=tmp_path, token="", seed_url="", static_dir=tmp_path))
+    with TestClient(app) as c:
+        assert c.post("/api/words", json={"zh": "好"}, headers={"Authorization": "Bearer "}).status_code == 401
+        assert c.get("/api/health").json()["writable"] is False
+
+
+# ---- CRUD ----
+
+
+def test_crud(client, auth):
+    w = add(client, auth, zh="老虎", pinyin="lǎohǔ", ja="トラ", examples=[{"zh": "老虎很大。", "pinyin": "lǎohǔ hěn dà.", "ja": "トラは大きい"}])
+    assert w["stars"] == 0 and w["examples"][0]["ja"] == "トラは大きい"
+    assert client.get(f"/api/words/{w['id']}").json()["zh"] == "老虎"
+
+    r = client.put(f"/api/words/{w['id']}", json={"zh": "老虎", "pinyin": "lǎohǔ", "ja": "虎"}, headers=auth)
+    assert r.status_code == 200
+    assert r.json()["ja"] == "虎" and r.json()["examples"] == []  # PUT は例文も置き換える
+
+    assert client.delete(f"/api/words/{w['id']}", headers=auth).status_code == 204
+    assert client.get(f"/api/words/{w['id']}").status_code == 404
+    assert client.delete(f"/api/words/{w['id']}", headers=auth).status_code == 404
+
+
+def test_validation(client, auth):
+    assert client.post("/api/words", json={"zh": ""}, headers=auth).status_code == 422
+    assert client.post("/api/words", json={"zh": "  "}, headers=auth).status_code == 422
+    assert client.post("/api/words", json={"zh": "好", "examples": [{"zh": ""}]}, headers=auth).status_code == 422
+
+
+# ---- ピンインの自動入力 ----
+
+
+def test_pinyin_autofill(client, auth):
+    w = add(client, auth, zh="你好", ja="こんにちは", examples=[{"zh": "你好，老师。", "ja": "こんにちは, 先生"}])
+    assert w["pinyin"] == "nǐhǎo"
+    assert w["examples"][0]["pinyin"] == "nǐ hǎo, lǎo shī."
+    # 明示したピンインはそのまま
+    w2 = add(client, auth, zh="一会儿", pinyin="yíhuìr", ja="しばらく")
+    assert w2["pinyin"] == "yíhuìr"
+    assert client.get("/api/pinyin", params={"text": "中国"}).json()["pinyin"] == "zhōngguó"
+
+
+# ---- 星 ----
+
+
+def test_star_clamp(client, auth):
+    w = add(client, auth, zh="猫", ja="ネコ", stars=9)
+    assert w["stars"] == 3
+    url = f"/api/words/{w['id']}/stars"
+    assert client.put(url, json={"stars": 2}, headers=auth).json()["stars"] == 2
+    assert client.put(url, json={"stars": -5}, headers=auth).json()["stars"] == 0
+    assert client.put(url, json={"stars": 100}, headers=auth).json()["stars"] == 3
+    assert client.put("/api/words/9999/stars", json={"stars": 1}, headers=auth).status_code == 404
+
+
+def test_search_and_sort(client, auth):
+    add(client, auth, zh="绿色", pinyin="lǜsè", ja="緑", stars=1)
+    add(client, auth, zh="你好", ja="こんにちは", stars=3)
+    add(client, auth, zh="蛋糕", ja="ケーキ")
+
+    def q(**p):
+        return [w["zh"] for w in client.get("/api/words", params=p).json()]
+
+    assert q(q="nihao") == ["你好"]  # 声調なし
+    assert q(q="ni3 hao3") == ["你好"]  # 数字の声調
+    assert q(q="lvse") == ["绿色"] and q(q="lüsè") == ["绿色"]
+    assert q(q="ケーキ") == ["蛋糕"]
+    assert q(q="蛋") == ["蛋糕"]
+    assert q(sort="stars") == ["你好", "绿色", "蛋糕"]
+    assert q(min_stars=1) == ["绿色", "你好"]
+
+
+# ---- インポートとエクスポート ----
+
+
+def test_import_v1_toml(client, auth):
+    r = client.post("/api/import", files={"file": ("chilingo.toml", V1_TOML)}, headers=auth)
+    assert r.json() == {"added": 2, "updated": 0, "total": 2}
+    words = client.get("/api/words").json()
+    assert [w["zh"] for w in words] == ["鸟笼", "蛋糕"]
+    assert words[0]["pinyin"] == "niǎolóng" and words[0]["stars"] == 0
+
+
+def test_export_import_roundtrip(client, auth):
+    w = add(client, auth, zh="老虎", ja="トラ", stars=2, examples=[{"zh": "老虎来了。", "ja": "トラが来た"}])
+    exp = client.get("/api/export")
+    assert "attachment" in exp.headers["content-disposition"]
+    data = exp.json()
+    assert data["format"] == "chilingo/v2" and data["count"] == 1
+    assert data["words"][0]["stars"] == 2 and data["words"][0]["examples"][0]["zh"] == "老虎来了。"
+
+    # 星を変えてから, エクスポートを merge で戻すと星も戻る
+    client.put(f"/api/words/{w['id']}/stars", json={"stars": 0}, headers=auth)
+    blob = json.dumps(data, ensure_ascii=False)
+    r = client.post("/api/import", files={"file": ("x.json", blob)}, headers=auth)
+    assert r.json() == {"added": 0, "updated": 1, "total": 1}
+    assert client.get(f"/api/words/{w['id']}").json()["stars"] == 2
+
+    # replace は全部入れ替える
+    r = client.post("/api/import", params={"mode": "replace"}, files={"file": ("a.toml", V1_TOML)}, headers=auth)
+    assert r.json()["total"] == 2
+    r = client.post("/api/import", params={"mode": "replace"}, files={"file": ("x.json", blob)}, headers=auth)
+    got = client.get("/api/words").json()
+    assert len(got) == 1 and got[0]["stars"] == 2 and got[0]["examples"][0]["ja"] == "トラが来た"
+
+
+def test_merge_keeps_examples_and_stars_from_v1(client, auth):
+    w = add(client, auth, zh="蛋糕", ja="ケーキ", stars=3, examples=[{"zh": "我要蛋糕。", "ja": "ケーキが欲しい"}])
+    r = client.post("/api/import", files={"file": ("a.toml", V1_TOML)}, headers=auth)
+    assert r.json() == {"added": 1, "updated": 1, "total": 2}
+    got = client.get(f"/api/words/{w['id']}").json()
+    assert got["stars"] == 3 and len(got["examples"]) == 1  # v1 には星も例文もないので残す
+
+
+def test_import_errors(client, auth):
+    def post(body):
+        return client.post("/api/import", files={"file": ("x", body)}, headers=auth)
+
+    assert post("not = [valid").status_code == 422
+    assert post('{"words": "x"}').status_code == 422
+    assert post('{"words": [{"ja": "no zh"}]}').status_code == 422
+    assert client.post("/api/import", params={"mode": "bad"}, files={"file": ("a.toml", V1_TOML)}, headers=auth).status_code == 422
+    assert client.get("/api/words").json() == []
+
+
+def test_seed_on_first_run(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from chilingo import app as appmod
+    from chilingo.config import Settings
+
+    src = tmp_path / "v1.toml"
+    src.write_text(V1_TOML, encoding="utf-8")
+    s = Settings(data_dir=tmp_path, token="t", seed_url=src.as_uri(), static_dir=tmp_path)
+    with TestClient(appmod.create_app(s)) as c:
+        assert c.get("/api/health").json()["words"] == 2
+    # 2回目は空でないので取り込まない
+    with TestClient(appmod.create_app(s)) as c:
+        assert c.get("/api/health").json()["words"] == 2
+
+
+def test_spa_fallback(client, settings):
+    settings.static_dir.mkdir()
+    (settings.static_dir / "index.html").write_text("<html>app</html>")
+    assert "app" in client.get("/").text
+    assert "app" in client.get("/browse/123").text
+    assert client.get("/api/nope").status_code == 404
+
+
+def test_merge_keeps_same_zh_with_different_reading(client, auth):
+    # v1 には 你好 が読み違いで2件ある (閩南語と広東語)
+    toml = """
+[[items]]
+zh = "你好"
+pinyin = "lí hó"
+ja = "台湾の挨拶"
+
+[[items]]
+zh = "你好"
+pinyin = "néih hóu"
+ja = "香港の挨拶"
+"""
+    r = client.post("/api/import", files={"file": ("a.toml", toml)}, headers=auth)
+    assert r.json() == {"added": 2, "updated": 0, "total": 2}
+    blob = client.get("/api/export").content
+    r = client.post("/api/import", files={"file": ("x.json", blob)}, headers=auth)
+    assert r.json() == {"added": 0, "updated": 2, "total": 2}
+    assert sorted(w["ja"] for w in client.get("/api/words").json()) == ["台湾の挨拶", "香港の挨拶"]

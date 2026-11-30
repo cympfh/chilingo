@@ -1,0 +1,177 @@
+import { useState, type ReactNode } from "react";
+import { api } from "../api";
+import type { Word, WordInput } from "../types";
+import { Modal } from "./Modal";
+import { PlusIcon, TrashIcon, XIcon } from "./Icons";
+import { Speaker } from "./Speaker";
+import { Stars } from "./Stars";
+
+type Ex = { zh: string; pinyin: string; ja: string };
+
+const field =
+  "w-full rounded-xl border border-line bg-bg px-3 py-2.5 outline-none placeholder:text-muted/80 focus:border-accent";
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <label className="block">
+      <span className="mb-1 flex items-baseline justify-between text-sm font-medium">
+        {label}
+        {hint && <span className="text-xs font-normal text-muted">{hint}</span>}
+      </span>
+      {children}
+    </label>
+  );
+}
+
+/** 単語の登録と編集. ピンインは空なら保存時にサーバーが自動で入れる */
+export function WordForm({
+  word,
+  onClose,
+  onSaved,
+  onDeleted,
+}: {
+  word: Word | null;
+  onClose: () => void;
+  onSaved: (w: Word) => void;
+  onDeleted: (id: number) => void;
+}) {
+  const [zh, setZh] = useState(word?.zh ?? "");
+  const [pinyin, setPinyin] = useState(word?.pinyin ?? "");
+  const [ja, setJa] = useState(word?.ja ?? "");
+  const [stars, setStars] = useState(word?.stars ?? 0);
+  const [examples, setExamples] = useState<Ex[]>(word?.examples.map((e) => ({ ...e })) ?? []);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const setEx = (i: number, patch: Partial<Ex>) =>
+    setExamples((xs) => xs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+
+  const fillPinyin = async () => {
+    if (!zh.trim()) return;
+    try {
+      setPinyin(await api.pinyin(zh.trim()));
+    } catch (e) {
+      setError(String((e as Error).message));
+    }
+  };
+  const fillExPinyin = async (i: number) => {
+    const t = examples[i].zh.trim();
+    if (!t) return;
+    try {
+      setEx(i, { pinyin: await api.pinyin(t, true) });
+    } catch (e) {
+      setError(String((e as Error).message));
+    }
+  };
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    const body: WordInput = {
+      zh: zh.trim(),
+      pinyin: pinyin.trim() || undefined,
+      ja: ja.trim(),
+      stars,
+      examples: examples
+        .filter((x) => x.zh.trim())
+        .map((x) => ({ zh: x.zh.trim(), pinyin: x.pinyin.trim() || undefined, ja: x.ja.trim() })),
+    };
+    try {
+      onSaved(word ? await api.update(word.id, body) : await api.create(body));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const del = async () => {
+    if (!word || !confirm(`「${word.zh}」を削除しますか`)) return;
+    setBusy(true);
+    try {
+      await api.remove(word.id);
+      onDeleted(word.id);
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title={word ? "単語を編集" : "単語を登録"} onClose={onClose} wide>
+      <form onSubmit={save} className="space-y-4 pb-2">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="漢字">
+            <input value={zh} onChange={(e) => setZh(e.target.value)} required autoFocus={!word} className={`${field} han text-lg`} placeholder="你好" />
+          </Field>
+          <Field label="日本語訳">
+            <input value={ja} onChange={(e) => setJa(e.target.value)} className={field} placeholder="こんにちは" />
+          </Field>
+        </div>
+        <Field label="ピンイン" hint="空なら自動で入ります">
+          <div className="flex gap-2">
+            <input value={pinyin} onChange={(e) => setPinyin(e.target.value)} className={field} placeholder="nǐhǎo" />
+            <button type="button" onClick={fillPinyin} className="shrink-0 rounded-xl border border-line px-3 text-sm hover:border-accent hover:text-accent">
+              自動
+            </button>
+            {zh.trim() && <Speaker text={zh.trim()} size="lg" />}
+          </div>
+        </Field>
+        <div className="flex items-center gap-3">
+          <span className="text-sm font-medium">星</span>
+          <Stars value={stars} onChange={setStars} />
+        </div>
+
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-sm font-medium">例文</span>
+            <button
+              type="button"
+              onClick={() => setExamples((xs) => [...xs, { zh: "", pinyin: "", ja: "" }])}
+              className="inline-flex items-center gap-1 rounded-full border border-line px-3 py-1 text-sm hover:border-accent hover:text-accent"
+            >
+              <PlusIcon className="size-4" /> 追加
+            </button>
+          </div>
+          <div className="space-y-3">
+            {examples.map((x, i) => (
+              <div key={i} className="relative space-y-2 rounded-2xl border border-line bg-surface2/50 p-3">
+                <button
+                  type="button"
+                  onClick={() => setExamples((xs) => xs.filter((_, j) => j !== i))}
+                  className="absolute right-2 top-2 rounded-full p-1 text-muted hover:text-accent"
+                  aria-label="例文を消す"
+                >
+                  <XIcon className="size-4" />
+                </button>
+                <input value={x.zh} onChange={(e) => setEx(i, { zh: e.target.value })} className={`${field} han pr-9`} placeholder="中国語の例文" />
+                <div className="flex gap-2">
+                  <input value={x.pinyin} onChange={(e) => setEx(i, { pinyin: e.target.value })} className={field} placeholder="ピンイン (空なら自動)" />
+                  <button type="button" onClick={() => fillExPinyin(i)} className="shrink-0 rounded-xl border border-line px-3 text-sm hover:border-accent hover:text-accent">
+                    自動
+                  </button>
+                  {x.zh.trim() && <Speaker text={x.zh.trim()} size="lg" />}
+                </div>
+                <input value={x.ja} onChange={(e) => setEx(i, { ja: e.target.value })} className={field} placeholder="日本語訳" />
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {error && <p className="rounded-xl bg-accent/15 px-3 py-2 text-sm text-accent">{error}</p>}
+
+        <div className="flex gap-3 pt-1">
+          {word && (
+            <button type="button" onClick={del} disabled={busy} className="inline-flex items-center gap-1.5 rounded-2xl border border-line px-4 py-3 text-accent hover:border-accent">
+              <TrashIcon className="size-4" /> 削除
+            </button>
+          )}
+          <button type="submit" disabled={busy || !zh.trim()} className="flex-1 rounded-2xl bg-accent py-3 font-semibold text-accent-fg disabled:opacity-50">
+            {busy ? "保存中…" : "保存"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

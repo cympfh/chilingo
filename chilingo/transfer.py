@@ -1,0 +1,108 @@
+"""単語帳のエクスポートとインポート.
+
+エクスポートは JSON. インポートは v2 の JSON と, v1 の TOML (``[[items]]`` に zh/pinyin/ja) を受け付ける.
+"""
+
+import json
+import tomllib
+from typing import Any
+
+from .db import DB, clamp_stars
+from .pinyin import to_pinyin
+
+FORMAT = "chilingo/v2"
+
+
+class DataError(ValueError):
+    pass
+
+
+def export_data(db: DB) -> dict:
+    words = [
+        {
+            "zh": w["zh"],
+            "pinyin": w["pinyin"],
+            "ja": w["ja"],
+            "stars": w["stars"],
+            "examples": w["examples"],
+        }
+        for w in db.list_words()
+    ]
+    return {"format": FORMAT, "count": len(words), "words": words}
+
+
+def parse(raw: bytes | str) -> list[dict]:
+    """JSON (v2) か TOML (v1/v2) を読んで, 単語の dict の list にする."""
+    text = raw.decode("utf-8-sig") if isinstance(raw, bytes) else raw
+    stripped = text.lstrip()
+    data: Any
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        if stripped.startswith("{"):
+            raise DataError(f"JSON を読めません: {e}") from e
+        try:
+            data = tomllib.loads(text)
+        except tomllib.TOMLDecodeError as e2:
+            raise DataError(f"JSON としても TOML としても読めません: {e2}") from e2
+    if isinstance(data, list):
+        items = data
+    elif isinstance(data, dict):
+        items = data.get("words", data.get("items"))
+    else:
+        items = None
+    if not isinstance(items, list):
+        raise DataError("words (JSON) か items (TOML) の配列が見つかりません")
+    return [normalize_word(it, i) for i, it in enumerate(items)]
+
+
+def _s(v: Any) -> str:
+    return v.strip() if isinstance(v, str) else ""
+
+
+def normalize_example(e: Any) -> dict:
+    if not isinstance(e, dict):
+        raise DataError("例文は zh/pinyin/ja を持つオブジェクトにしてください")
+    zh = _s(e.get("zh"))
+    if not zh:
+        raise DataError("例文の zh が空です")
+    return {"zh": zh, "pinyin": _s(e.get("pinyin")) or to_pinyin(zh, sentence=True), "ja": _s(e.get("ja"))}
+
+
+def normalize_word(it: Any, index: int = 0) -> dict:
+    """入力を検証して整える. pinyin が空なら自動で入れる."""
+    if not isinstance(it, dict):
+        raise DataError(f"{index + 1} 件目がオブジェクトではありません")
+    zh = _s(it.get("zh"))
+    if not zh:
+        raise DataError(f"{index + 1} 件目の zh が空です")
+    out: dict = {
+        "zh": zh,
+        "pinyin": _s(it.get("pinyin")) or to_pinyin(zh),
+        "ja": _s(it.get("ja")),
+        "examples": [normalize_example(e) for e in (it.get("examples") or [])],
+    }
+    if "stars" in it:
+        out["stars"] = clamp_stars(it["stars"])
+    return out
+
+
+def import_words(db: DB, words: list[dict], mode: str = "merge") -> dict:
+    """mode=merge: 漢字とピンインが同じ単語は上書きし, 無ければ追加する. mode=replace: 全部消してから入れる."""
+    if mode not in ("merge", "replace"):
+        raise DataError("mode は merge か replace です")
+    added = updated = 0
+    if mode == "replace":
+        db.delete_all()
+    for w in words:
+        wid = db.find_same(w["zh"], w["pinyin"]) if mode == "merge" else None
+        if wid is None:
+            db.insert_word(w)
+            added += 1
+        else:
+            patch = dict(w)
+            if not patch.get("examples"):
+                patch.pop("examples", None)  # 例文の無いファイルで既存の例文を消さない
+            db.update_word(wid, patch)
+            updated += 1
+    return {"added": added, "updated": updated, "total": db.count()}
