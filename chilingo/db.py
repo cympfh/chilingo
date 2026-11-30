@@ -1,6 +1,9 @@
 """SQLite に単語帳と星, 覚えたフラグを保存する."""
 
+import re
+import secrets
 import sqlite3
+import string
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -9,6 +12,7 @@ from typing import Any, Iterator
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS words (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uid TEXT,
     zh TEXT NOT NULL,
     pinyin TEXT NOT NULL,
     ja TEXT NOT NULL,
@@ -27,6 +31,19 @@ CREATE TABLE IF NOT EXISTS examples (
 );
 CREATE INDEX IF NOT EXISTS examples_word ON examples(word_id, position);
 """
+
+
+UID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_UID_CHARS = string.ascii_lowercase + string.digits
+
+
+def new_uid() -> str:
+    """単語の固定 ID. URL (#w/<uid>) に使う. 数値の id と違い, エクスポートとインポートで変わらない."""
+    return "".join(secrets.choice(_UID_CHARS) for _ in range(10))
+
+
+def valid_uid(v: Any) -> str | None:
+    return v if isinstance(v, str) and UID_RE.match(v) else None
 
 
 def to_bool(v: Any) -> bool:
@@ -71,6 +88,13 @@ class DB:
                 "ALTER TABLE words ADD COLUMN memorized INTEGER NOT NULL DEFAULT 0 CHECK (memorized IN (0, 1))"
             )
             self._conn.commit()
+        if "uid" not in cols:
+            self._conn.execute("ALTER TABLE words ADD COLUMN uid TEXT")
+        missing = self._conn.execute("SELECT id FROM words WHERE uid IS NULL OR uid = ''").fetchall()
+        for r in missing:
+            self._conn.execute("UPDATE words SET uid = ? WHERE id = ?", (new_uid(), r["id"]))
+        self._conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS words_uid ON words(uid)")
+        self._conn.commit()
 
     @contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:
@@ -112,6 +136,15 @@ class DB:
                 return None
             return {**_row(r), "examples": self._examples_for([word_id])[word_id]}
 
+    def find_by_uid(self, uid: str) -> int | None:
+        with self._lock:
+            r = self._conn.execute("SELECT id FROM words WHERE uid = ?", (uid,)).fetchone()
+        return r["id"] if r else None
+
+    def get_by_uid(self, uid: str) -> dict | None:
+        wid = self.find_by_uid(uid)
+        return None if wid is None else self.get_word(wid)
+
     def find_same(self, zh: str, pinyin: str) -> int | None:
         """漢字とピンイン (声調と空白を無視) が同じ単語を探す. 同じ漢字で読みが違う単語は別物として扱う."""
         from .pinyin import normalize
@@ -133,10 +166,14 @@ class DB:
         )
 
     def insert_word(self, w: dict) -> int:
+        """w["uid"] が正しい形で, まだ使われていなければそれを使う. 無ければ新しく作る."""
         with self.tx() as c:
+            uid = valid_uid(w.get("uid"))
+            if uid is None or c.execute("SELECT 1 FROM words WHERE uid = ?", (uid,)).fetchone():
+                uid = new_uid()
             cur = c.execute(
-                "INSERT INTO words (zh, pinyin, ja, stars, memorized) VALUES (?, ?, ?, ?, ?)",
-                (w["zh"], w["pinyin"], w["ja"], clamp_stars(w.get("stars", 0)), int(to_bool(w.get("memorized", False)))),
+                "INSERT INTO words (uid, zh, pinyin, ja, stars, memorized) VALUES (?, ?, ?, ?, ?, ?)",
+                (uid, w["zh"], w["pinyin"], w["ja"], clamp_stars(w.get("stars", 0)), int(to_bool(w.get("memorized", False)))),
             )
             wid = cur.lastrowid
             self._set_examples(c, wid, w.get("examples") or [])

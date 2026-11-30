@@ -128,6 +128,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def get_word(word_id: int):
         return word_or_404(word_id)
 
+    @app.get("/api/words/uid/{uid}")
+    def get_word_by_uid(uid: str):
+        w = db.get_by_uid(uid)
+        if w is None:
+            raise HTTPException(404, "単語がありません")
+        return w
+
     @app.post("/api/words", status_code=201, dependencies=auth)
     def create_word(body: WordIn):
         return db.get_word(db.insert_word(clean(body)))

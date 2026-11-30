@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Word } from "../types";
-import { ChevronLeft, ChevronRight } from "./Icons";
+import { ChevronLeft, ChevronRight, LinkIcon } from "./Icons";
 import { Modal } from "./Modal";
 import { WordCard } from "./WordCard";
 
@@ -38,9 +38,36 @@ export function Viewer({
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  const [copied, setCopied] = useState(false);
+  const copyLink = async () => {
+    // App が URL を #w/<uid> にしているので, 今の URL がこの単語へのリンクになる
+    const url = new URL(`#w/${word!.uid}`, location.href).href;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      prompt("この単語へのリンク", url);
+    }
+  };
+
   if (!word) return null;
   return (
-    <Modal title={<span className="text-muted">{index + 1} / {n}</span>} onClose={onClose}>
+    <Modal
+      title={
+        <span className="flex items-center gap-3">
+          <span className="text-muted">{index + 1} / {n}</span>
+          <button
+            onClick={copyLink}
+            className="inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-xs font-medium text-muted hover:border-accent hover:text-accent"
+          >
+            <LinkIcon className="size-3.5" />
+            {copied ? "コピーしました" : "リンク"}
+          </button>
+        </span>
+      }
+      onClose={onClose}
+    >
       <div
         onTouchStart={(e) => (touch.current = e.touches[0].clientX)}
         onTouchEnd={(e) => {

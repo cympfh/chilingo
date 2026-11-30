@@ -20,17 +20,18 @@ docker build -t chilingo .   # multi-stage: node build -> python runtime
 ## Architecture
 
 - `chilingo/app.py` `create_app(settings)` builds the app; tests pass a `Settings` with a tmp data dir and `seed_url=""`.
-- Data: SQLite at `$CHILINGO_DATA_DIR/chilingo.db`, tables `words` (zh, pinyin, ja, stars 0..3, memorized 0/1 returned as bool) and `examples` (word_id, position, zh, pinyin, ja). `DB._migrate()` adds columns missing from older DBs (`memorized` came after the first v2 schema); add new columns the same way. No localStorage for data; the browser only stores the token and UI prefs.
+- Data: SQLite at `$CHILINGO_DATA_DIR/chilingo.db`, tables `words` (zh, pinyin, ja, stars 0..3, memorized 0/1 returned as bool, uid = stable random id) and `examples` (word_id, position, zh, pinyin, ja). `DB._migrate()` adds columns missing from older DBs (`memorized` came after the first v2 schema); add new columns the same way. No localStorage for data; the browser only stores the token and UI prefs.
 - Auth: single bearer token `CHILINGO_TOKEN`. Reads are public; writes (create/update/delete/stars/memorized/import) require it. Unset token = read-only.
 - Pinyin: `pypinyin` tone marks; words joined (`nǐhǎo`), examples space-separated. Auto-filled when omitted. Search normalizes away tones, spaces, digits and maps ü/v to u (`chilingo/pinyin.py`, mirrored in `frontend/src/search.ts`).
 - Audio: `/api/tts?text=` -> gTTS zh-cn, cached as `$CHILINGO_DATA_DIR/audio/<md5>.mp3`.
+- `uid`: stable per-word id (10 chars, `[a-z0-9]`), generated on insert and by `_migrate()` for old rows, exported, and reused on import (replace keeps file uids; merge matches by uid first, then (zh, pinyin), and never overwrites an existing uid). Numeric `id` is not stable across replace-import, so links use `#w/<uid>`.
 - Stars and the memorized flag are independent. `GET /api/words` filters with `min_stars` and `memorized=true|false`; the test pool in the UI combines "star range" with "not memorized only". The test deck is rebuilt only when the filters or the set of word ids change, not when a flag changes mid-round.
 - Import/export: `chilingo/transfer.py`. Fields absent from an import file (stars, memorized, examples) keep their DB values on merge. Export JSON `{"format": "chilingo/v2", "words": [...]}`. Import accepts that JSON or v1 TOML `[[items]]`. Merge key is (zh, normalized pinyin) because v1 has the same hanzi with different readings.
 - First run: if the DB is empty, `$CHILINGO_SEED_URL` (defaults to the v1 Dropbox TOML) is imported. Manual: `python -m chilingo.migrate [URL|FILE] [--replace]`.
 
 ## UI rules
 
-- The app must work both at `/` and under a reverse-proxy subpath (prod: `https://s.cympfh.cc/chilingo/`). Vite `base: "./"`, and every API/audio/export URL is relative (`api/...`, never `/api/...`). Routing is hash-only (`#test`); do not add path-based routes. The SPA catch-all in `chilingo/app.py` returns 404 for missing `api/`, `assets/` (any depth) and file-like paths, and 302-redirects other unknown paths to the app root with a relative `Location` (`./`, `../`, ...).
+- The app must work both at `/` and under a reverse-proxy subpath (prod: `https://s.cympfh.cc/chilingo/`). Vite `base: "./"`, and every API/audio/export URL is relative (`api/...`, never `/api/...`). Routing is hash-only (`#test`, `#w/<uid>` opens that word card; `App.tsx` keeps the hash in sync with the open card); do not add path-based routes. The SPA catch-all in `chilingo/app.py` returns 404 for missing `api/`, `assets/` (any depth) and file-like paths, and 302-redirects other unknown paths to the app root with a relative `Location` (`./`, `../`, ...).
 
 - Every place that shows pinyin (word and examples) has a speaker button to its right (`<Pinyin>` in `frontend/src/components/Speaker.tsx`).
 - Theme colors are CSS variables in `frontend/src/index.css` with light and dark values. Keep muted text readable on the dark background.

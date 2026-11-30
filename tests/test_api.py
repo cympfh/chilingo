@@ -344,3 +344,80 @@ def test_migrates_db_without_memorized_column(tmp_path):
     assert w["memorized"] is False and w["stars"] == 2
     assert db.set_memorized(w["id"], True) is True
     assert DB(path).get_word(w["id"])["memorized"] is True  # 二度目に開いても壊れない
+
+
+# ---- 固定 ID (uid) ----
+
+
+def test_uid_is_generated_and_stable(client, auth):
+    w = add(client, auth, zh="你好", ja="こんにちは")
+    uid = w["uid"]
+    assert isinstance(uid, str) and len(uid) >= 8
+    assert add(client, auth, zh="谢谢")["uid"] != uid
+    assert client.get(f"/api/words/uid/{uid}").json()["id"] == w["id"]
+    assert client.get("/api/words/uid/nope").status_code == 404
+    # 編集, 星, 覚えたでは変わらない. 送っても無視する
+    client.put(f"/api/words/{w['id']}", json={"zh": "你好呀", "uid": "hacked"}, headers=auth)
+    client.put(f"/api/words/{w['id']}/stars", json={"stars": 3}, headers=auth)
+    client.put(f"/api/words/{w['id']}/memorized", json={"memorized": True}, headers=auth)
+    assert client.get(f"/api/words/{w['id']}").json()["uid"] == uid
+
+
+def test_uid_survives_export_and_replace_import(client, auth):
+    a = add(client, auth, zh="老虎", ja="トラ")
+    b = add(client, auth, zh="蛋糕", ja="ケーキ")
+    data = client.get("/api/export").json()
+    assert [w["uid"] for w in data["words"]] == [a["uid"], b["uid"]]
+    # 全部消して読み込み直すと数値の id は変わるが, uid は残る
+    r = client.post("/api/import?mode=replace", files={"file": ("e.json", json.dumps(data))}, headers=auth)
+    assert r.status_code == 200, r.text
+    ws = client.get("/api/words").json()
+    assert {w["zh"]: w["uid"] for w in ws} == {"老虎": a["uid"], "蛋糕": b["uid"]}
+    assert ws[0]["id"] != a["id"]
+    assert client.get(f"/api/words/uid/{a['uid']}").json()["zh"] == "老虎"
+
+
+def test_uid_on_merge_import(client, auth):
+    a = add(client, auth, zh="老虎", ja="トラ")
+    # v1 TOML (uid なし) で上書きしても uid は変わらない
+    client.post("/api/import", files={"file": ("v1.toml", '[[items]]\nzh = "老虎"\npinyin = "lǎohǔ"\nja = "虎"\n')}, headers=auth)
+    assert client.get(f"/api/words/uid/{a['uid']}").json()["ja"] == "虎"
+    # uid が同じなら, 漢字を直したファイルでも同じ単語として上書きする
+    data = {"format": "chilingo/v2", "words": [{"uid": a["uid"], "zh": "老虎儿", "ja": "トラ"}]}
+    client.post("/api/import", files={"file": ("e.json", json.dumps(data))}, headers=auth)
+    ws = client.get("/api/words").json()
+    assert [(w["uid"], w["zh"]) for w in ws] == [(a["uid"], "老虎儿")]
+    # 新しい単語はファイルの uid を使う. 重複や不正な uid は作り直す
+    data = {"words": [
+        {"uid": "abc123", "zh": "猫"},
+        {"uid": "abc123", "zh": "狗"},
+        {"uid": "bad uid!", "zh": "鱼"},
+    ]}
+    client.post("/api/import?mode=replace", files={"file": ("e.json", json.dumps(data))}, headers=auth)
+    uids = {w["zh"]: w["uid"] for w in client.get("/api/words").json()}
+    assert uids["猫"] == "abc123"
+    assert uids["狗"] not in ("abc123", "") and uids["鱼"] != "bad uid!"
+    assert len(set(uids.values())) == 3
+
+
+def test_migration_adds_uids(tmp_path):
+    import sqlite3
+
+    from chilingo.db import DB
+
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.executescript(
+        """
+        CREATE TABLE words (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, zh TEXT NOT NULL, pinyin TEXT NOT NULL, ja TEXT NOT NULL,
+            stars INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT ''
+        );
+        INSERT INTO words (zh, pinyin, ja) VALUES ('你好', 'nǐhǎo', 'a'), ('谢谢', 'xièxie', 'b');
+        """
+    )
+    con.commit()
+    con.close()
+    uids = [w["uid"] for w in DB(path).list_words()]
+    assert all(uids) and len(set(uids)) == 2
+    assert [w["uid"] for w in DB(path).list_words()] == uids  # 開き直しても変わらない

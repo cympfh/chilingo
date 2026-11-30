@@ -7,7 +7,7 @@ import json
 import tomllib
 from typing import Any
 
-from .db import DB, clamp_stars, to_bool
+from .db import DB, clamp_stars, to_bool, valid_uid
 from .pinyin import to_pinyin
 
 FORMAT = "chilingo/v2"
@@ -20,6 +20,7 @@ class DataError(ValueError):
 def export_data(db: DB) -> dict:
     words = [
         {
+            "uid": w["uid"],
             "zh": w["zh"],
             "pinyin": w["pinyin"],
             "ja": w["ja"],
@@ -85,25 +86,31 @@ def normalize_word(it: Any, index: int = 0) -> dict:
     }
     if "stars" in it:
         out["stars"] = clamp_stars(it["stars"])
+    if valid_uid(it.get("uid")):
+        out["uid"] = it["uid"]
     if "memorized" in it:
         out["memorized"] = to_bool(it["memorized"])
     return out
 
 
 def import_words(db: DB, words: list[dict], mode: str = "merge") -> dict:
-    """mode=merge: 漢字とピンインが同じ単語は上書きし, 無ければ追加する. mode=replace: 全部消してから入れる."""
+    """mode=merge: uid が同じ単語, 無ければ漢字とピンインが同じ単語を上書きし, どちらも無ければ追加する.
+    上書きでは DB の uid を変えない. mode=replace: 全部消してから入れる. ファイルの uid はそのまま使う."""
     if mode not in ("merge", "replace"):
         raise DataError("mode は merge か replace です")
     added = updated = 0
     if mode == "replace":
         db.delete_all()
     for w in words:
-        wid = db.find_same(w["zh"], w["pinyin"]) if mode == "merge" else None
+        wid = None
+        if mode == "merge":
+            wid = (db.find_by_uid(w["uid"]) if w.get("uid") else None) or db.find_same(w["zh"], w["pinyin"])
         if wid is None:
             db.insert_word(w)
             added += 1
         else:
             patch = dict(w)
+            patch.pop("uid", None)  # 既存の単語の uid は変えない
             if not patch.get("examples"):
                 patch.pop("examples", None)  # 例文の無いファイルで既存の例文を消さない
             db.update_word(wid, patch)

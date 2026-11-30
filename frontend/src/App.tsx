@@ -11,11 +11,21 @@ import { WordForm } from "./components/WordForm";
 
 type Mode = "browse" | "test";
 
+/** URL のハッシュ: #test はテストモード, #w/<uid> はその単語のカード. それ以外は眺めるモード */
+function parseHash(): { mode: Mode; uid?: string } {
+  const h = location.hash;
+  if (h === "#test") return { mode: "test" };
+  const m = h.match(/^#w\/([A-Za-z0-9_-]+)$/);
+  return m ? { mode: "browse", uid: m[1] } : { mode: "browse" };
+}
+
 export default function App() {
   const [words, setWords] = useState<Word[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [token, setTokenState] = useState(getToken());
-  const [mode, setMode] = useState<Mode>(() => (location.hash === "#test" ? "test" : "browse"));
+  const [mode, setMode] = useState<Mode>(() => parseHash().mode);
+  // 単語を読み込んだら開く単語 (#w/<uid>). 開くまではハッシュを書き換えない
+  const [pendingUid, setPendingUid] = useState<string | undefined>(() => parseHash().uid);
   const [viewer, setViewer] = useState<{ ids: number[]; index: number } | null>(null);
   const [editing, setEditing] = useState<Word | "new" | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -32,9 +42,34 @@ export default function App() {
   }, []);
 
   useEffect(reload, [reload]);
+  // #w/<uid> の単語を開く
   useEffect(() => {
-    history.replaceState(null, "", mode === "test" ? "#test" : "#");
-  }, [mode]);
+    if (!pendingUid || !words) return;
+    const index = words.findIndex((w) => w.uid === pendingUid);
+    if (index >= 0) setViewer({ ids: words.map((w) => w.id), index });
+    else setToast("リンクの単語が見つかりません");
+    setPendingUid(undefined);
+  }, [pendingUid, words]);
+
+  // 今の画面をハッシュに書く. カードを開いているときは #w/<uid> にして, そのまま共有できるようにする
+  const viewerUid = viewer && words?.find((w) => w.id === viewer.ids[viewer.index])?.uid;
+  useEffect(() => {
+    if (pendingUid) return;
+    const hash = viewerUid ? `#w/${viewerUid}` : mode === "test" ? "#test" : "#";
+    if (location.hash !== hash) history.replaceState(null, "", hash);
+  }, [mode, viewerUid, pendingUid]);
+
+  // アドレス欄でハッシュを書き換えたときや, リンクを踏んだとき
+  useEffect(() => {
+    const onHash = () => {
+      const h = parseHash();
+      setMode(h.mode);
+      if (h.uid) setPendingUid(h.uid);
+      else setViewer(null);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(""), 3200);
