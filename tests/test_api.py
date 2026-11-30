@@ -480,6 +480,8 @@ def _old_db(path, with_uid_rows=None):
     import sqlite3
 
     con = sqlite3.connect(path)
+    # 先に WAL にしておく. 後から複数接続が同時に journal_mode=WAL すると database is locked になることがある
+    con.execute("PRAGMA journal_mode=WAL")
     cols = ", uid TEXT" if with_uid_rows is not None else ""
     con.executescript(
         f"""
