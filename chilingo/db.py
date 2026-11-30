@@ -95,14 +95,16 @@ class DB:
                 self._add_column("memorized INTEGER NOT NULL DEFAULT 0 CHECK (memorized IN (0, 1))")
             if "uid" not in cols:
                 self._add_column("uid TEXT")
-            # uid が空の行と, 同じ uid の2行目以降に新しい uid を付けてから, 一意の索引を作る
-            bad = c.execute(
-                """SELECT id FROM words AS w
-                   WHERE uid IS NULL OR uid = ''
-                      OR EXISTS (SELECT 1 FROM words AS o WHERE o.uid = w.uid AND o.id < w.id)
-                   ORDER BY id"""
-            ).fetchall()
-            used = {r[0] for r in c.execute("SELECT uid FROM words WHERE uid IS NOT NULL")}
+            # uid が空か形の違う行と, 同じ uid の2行目以降に新しい uid を付けてから, 一意の索引を作る
+            rows = c.execute("SELECT id, uid FROM words ORDER BY id").fetchall()
+            used = {r["uid"] for r in rows if r["uid"]}
+            seen: set[str] = set()
+            bad = []
+            for r in rows:
+                if valid_uid(r["uid"]) and r["uid"] not in seen:
+                    seen.add(r["uid"])
+                else:
+                    bad.append(r)
             for r in bad:
                 uid = new_uid()
                 while uid in used:

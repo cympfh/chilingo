@@ -553,3 +553,73 @@ def test_concurrent_migration(tmp_path):
         assert errors == []
         uids = [w["uid"] for w in DB(path).list_words()]
         assert len(uids) == 3 and len(set(uids)) == 3 and all(uids)
+
+
+def resolve(base: str, ref: str) -> str:
+    """ブラウザと同じく相対 URL を解決する (RFC 3986 5.2). urllib.parse.urljoin は空のセグメントを詰めてしまうので使わない."""
+    from urllib.parse import urlsplit
+
+    u = urlsplit(base)
+    path = u.path[: u.path.rfind("/") + 1] + ref
+    out: list[str] = []
+    while path:
+        if path.startswith("../"):
+            path = path[3:]
+        elif path.startswith("./"):
+            path = path[2:]
+        elif path.startswith("/./"):
+            path = path[2:]
+        elif path == "/.":
+            path = "/"
+        elif path.startswith("/../") or path == "/..":
+            path = "/" + path[4:] if path.startswith("/../") else "/"
+            if out:
+                out.pop()
+        elif path in (".", ".."):
+            path = ""
+        else:
+            i = path.find("/", 1)
+            seg, path = (path, "") if i < 0 else (path[:i], path[i:])
+            out.append(seg)
+    return f"{u.scheme}://{u.netloc}{''.join(out)}"
+
+
+def test_resolve_matches_browser():
+    # 値は Node の WHATWG URL (new URL(ref, base)) で確かめたもの
+    assert resolve("http://x/chilingo//", "../") == "http://x/chilingo/"
+    assert resolve("http://x//foo/bar", "../../") == "http://x/"
+    assert resolve("http://x/chilingo/foo", "./") == "http://x/chilingo/"
+    assert resolve("http://x/a/b/c", "../../") == "http://x/"
+
+
+def test_spa_double_slash_paths_do_not_loop(client, settings):
+    make_dist(settings)
+    for path in ("//", "///", "//foo", "//foo/", "//foo/bar", "///foo//bar"):
+        for prefix in ("http://x", "http://x/chilingo"):
+            # 接頭辞を外して転送するプロキシと同じく, アプリには prefix より後ろだけが届く
+            url = prefix + path
+            app_path, seen = path, []
+            for _ in range(5):
+                r = client.get("http://testserver" + app_path, follow_redirects=False)
+                if r.status_code == 200:
+                    break
+                assert r.status_code == 302, (path, r.status_code)
+                url = resolve(url, r.headers["location"])
+                assert url not in seen, ("リダイレクトが続く", path, seen)
+                seen.append(url)
+                app_path = url[len(prefix):] or "/"
+            else:
+                raise AssertionError(("リダイレクトが終わらない", path, seen))
+            assert url == prefix + "/", (path, prefix, url)
+            assert "app" in r.text
+
+
+def test_migration_regenerates_malformed_uids(tmp_path):
+    from chilingo.db import DB, UID_RE
+
+    path = tmp_path / "bad.db"
+    _old_db(path, [("一", "abc123"), ("二", "ABCDEFGHIJ"), ("三", "bad uid!"), ("四", "k3v9q2m7xa"), ("五", "k3v9q2m7xa")])
+    ws = {w["zh"]: w["uid"] for w in DB(path).list_words()}
+    assert ws["四"] == "k3v9q2m7xa"  # 正しい形の1つ目は残す
+    assert all(UID_RE.match(u) for u in ws.values()) and len(set(ws.values())) == 5
+    assert {w["zh"]: w["uid"] for w in DB(path).list_words()} == ws

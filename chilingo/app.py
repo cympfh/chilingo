@@ -226,13 +226,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return RedirectResponse("../" * depth or "./", status_code=302)
 
     def raw_path(request: Request) -> str:
-        """アプリの根元から見た, % を戻す前のパス (先頭の / は除く)."""
+        """アプリの根元から見た, % を戻す前のパス (先頭の / を1つだけ除く).
+
+        //foo のように / が続くときに全部除くと, ブラウザの深さより浅く数えてしまい, 同じ URL へのリダイレクトが続く.
+        """
         raw = request.scope.get("raw_path") or request.url.path.encode()
         p = raw.decode("latin-1").split("?", 1)[0]
         root = request.scope.get("root_path", "")
         if root and p.startswith(root):
             p = p[len(root):]
-        return p.lstrip("/")
+        return p[1:] if p.startswith("/") else p
 
     def static_file(path: str, target: Path) -> FileResponse:
         cache = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
