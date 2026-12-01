@@ -37,6 +37,9 @@ export function WordCard({
       <div className="mt-2 flex flex-col items-center text-center">
         <h2 className={`han ${hanSize(word.zh)} font-bold leading-tight tracking-wider`}>{word.zh}</h2>
         <Pinyin pinyin={word.pinyin} zh={word.zh} size="lg" className="mt-3" />
+        {word.pos && (
+          <p className="mt-2 text-sm text-muted">{word.pos}</p>
+        )}
         <p className="mt-3 text-xl">{word.ja || <span className="text-muted">(訳なし)</span>}</p>
       </div>
       {word.examples.length > 0 && (

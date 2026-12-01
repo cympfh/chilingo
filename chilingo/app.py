@@ -17,6 +17,7 @@ from . import ai, transfer
 from .config import Settings, load_settings
 from .db import DB
 from .pinyin import has_han, normalize, to_pinyin
+from .pos import PosError, parse_pos
 from .tts import synthesize
 
 log = logging.getLogger("chilingo")
@@ -34,6 +35,7 @@ class WordIn(BaseModel):
     ja: str = Field(default="", max_length=500)
     stars: int | None = None
     memorized: bool | None = None
+    pos: str | None = None
     examples: list[ExampleIn] = Field(default_factory=list, max_length=50)
 
 
@@ -103,8 +105,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return w
 
     def clean(body: WordIn) -> dict:
+        data = body.model_dump(exclude_none=True)
+        # pos を省くと今の値を残す. null や空文字を送ると未設定に戻す
+        if "pos" in body.model_fields_set:
+            data["pos"] = body.pos
         try:
-            return transfer.normalize_word(body.model_dump(exclude_none=True))
+            return transfer.normalize_word(data)
         except transfer.DataError as e:
             raise HTTPException(422, str(e)) from e
 
@@ -127,10 +133,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         min_stars: int = Query(0, ge=0, le=3),
         sort: Literal["id", "stars", "created", "old", "new"] = "id",
         memorized: bool | None = None,
+        pos: str | None = None,
     ):
         words = [w for w in db.list_words() if w["stars"] >= min_stars]
         if memorized is not None:
             words = [w for w in words if w["memorized"] == memorized]
+        if pos is not None and pos != "":
+            if pos == "none":
+                words = [w for w in words if not w.get("pos")]
+            else:
+                try:
+                    want = parse_pos(pos)
+                except PosError as e:
+                    raise HTTPException(422, str(e)) from e
+                words = [w for w in words if w.get("pos") == want]
         if q.strip():
             nq = normalize(q)
             nq_py = "".join(c for c in nq if not c.isdigit())
