@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { unlockAudio } from "../audio";
 import { matches, shuffle } from "../search";
+import { POS_VALUES } from "../pos";
 import type { Word } from "../types";
 import { PlayIcon, SearchIcon, ShuffleIcon, XIcon } from "./Icons";
 import { Pinyin } from "./Speaker";
@@ -10,6 +11,14 @@ import { Segmented } from "./Segmented";
 
 export type Sort = "old" | "new" | "random" | "stars";
 type MemFilter = "all" | "todo" | "done";
+type PosFilter = "all" | "none" | (typeof POS_VALUES)[number];
+
+function loadPosFilter(): PosFilter {
+  const v = localStorage.getItem("chilingo.pos");
+  if (v === "all" || v === "none") return v;
+  if ((POS_VALUES as readonly string[]).includes(v || "")) return v as PosFilter;
+  return "all";
+}
 
 /** 以前の "order" は古い順, "created" は新しい順として読む */
 function loadSort(): Sort {
@@ -36,9 +45,11 @@ export function BrowseView({
   const [sort, setSort] = useState<Sort>(loadSort);
   const [minStars, setMinStars] = useState(0);
   const [mem, setMem] = useState<MemFilter>(() => (localStorage.getItem("chilingo.mem") as MemFilter) || "all");
+  const [pos, setPos] = useState<PosFilter>(loadPosFilter);
   const [seed, setSeed] = useState(0);
 
   useEffect(() => localStorage.setItem("chilingo.mem", mem), [mem]);
+  useEffect(() => localStorage.setItem("chilingo.pos", pos), [pos]);
 
   useEffect(() => localStorage.setItem("chilingo.sort", sort), [sort]);
 
@@ -58,9 +69,10 @@ export function BrowseView({
       (w) =>
         w.stars >= minStars &&
         (mem === "all" || w.memorized === (mem === "done")) &&
+        (pos === "all" || (pos === "none" ? !w.pos : w.pos === pos)) &&
         matches(w, query),
     );
-  }, [words, sort, randomOrder, minStars, mem, query]);
+  }, [words, sort, randomOrder, minStars, mem, pos, query]);
 
   const ids = list.map((w) => w.id);
 
@@ -121,6 +133,23 @@ export function BrowseView({
               { value: "done", label: "覚えた" },
             ]}
           />
+          <label className="inline-flex items-center gap-1.5 text-sm text-muted">
+            品詞
+            <select
+              value={pos}
+              onChange={(e) => setPos(e.target.value as PosFilter)}
+              aria-label="品詞で絞り込む"
+              className="rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-fg outline-none focus:border-accent"
+            >
+              <option value="all">すべて</option>
+              <option value="none">未設定</option>
+              {POS_VALUES.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          </label>
           {list.length > 0 && (
             <button
               type="button"
@@ -157,6 +186,7 @@ export function BrowseView({
                   <Stars value={w.stars} onChange={(n) => onStars(w, n)} size="sm" />
                 </div>
                 <Pinyin pinyin={w.pinyin} zh={w.zh} size="sm" className="mt-1.5" />
+                {w.pos && <p className="mt-1 text-xs text-muted">{w.pos}</p>}
                 <p className="mt-1.5 line-clamp-2">{w.ja}</p>
                 <div className="mt-auto flex items-center justify-between gap-2 pt-2.5">
                   <span className="text-xs text-muted">{w.examples.length > 0 ? `例文 ${w.examples.length}` : ""}</span>

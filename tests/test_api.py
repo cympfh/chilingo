@@ -350,7 +350,7 @@ def test_migrates_db_without_memorized_column(tmp_path):
     con.close()
     db = DB(path)
     [w] = db.list_words()
-    assert w["memorized"] is False and w["stars"] == 2
+    assert w["memorized"] is False and w["stars"] == 2 and w["pos"] is None
     assert db.set_memorized(w["id"], True) is True
     assert DB(path).get_word(w["id"])["memorized"] is True  # 二度目に開いても壊れない
 
@@ -743,3 +743,103 @@ def test_migration_fills_empty_created_at(tmp_path):
     assert all(CREATED_RE.match(w["created_at"]) for w in ws)
     assert [w["created_at"] for w in ws] == [created_from_id(w["id"]) for w in ws]
     assert [w["created_at"] for w in DB(path).list_words()] == [w["created_at"] for w in ws]
+
+
+# ---- 品詞 (pos) ----
+
+
+def test_pos_create_get_export(client, auth):
+    w = add(client, auth, zh="蛋糕", ja="ケーキ", pos="名詞")
+    assert w["pos"] == "名詞"
+    assert client.get(f"/api/words/{w['id']}").json()["pos"] == "名詞"
+    unset = add(client, auth, zh="你好", ja="こんにちは")
+    assert unset["pos"] is None
+    data = client.get("/api/export").json()
+    by_zh = {x["zh"]: x for x in data["words"]}
+    assert by_zh["蛋糕"]["pos"] == "名詞"
+    assert by_zh["你好"]["pos"] is None
+
+
+def test_pos_put_omit_keeps_and_null_clears(client, auth):
+    w = add(client, auth, zh="会", ja="〜できる", pos="助動詞")
+    url = f"/api/words/{w['id']}"
+    # 省くと今の値を残す
+    got = client.put(url, json={"zh": "会", "ja": "可能"}, headers=auth).json()
+    assert got["pos"] == "助動詞"
+    # 空文字と null で未設定に戻す
+    assert client.put(url, json={"zh": "会", "ja": "可能", "pos": ""}, headers=auth).json()["pos"] is None
+    client.put(url, json={"zh": "会", "ja": "可能", "pos": "動詞"}, headers=auth)
+    assert client.put(url, json={"zh": "会", "ja": "可能", "pos": None}, headers=auth).json()["pos"] is None
+
+
+def test_pos_rejects_unknown(client, auth):
+    r = client.post("/api/words", json={"zh": "会", "ja": "会う", "pos": "名詞x"}, headers=auth)
+    assert r.status_code == 422
+    w = add(client, auth, zh="会", ja="会う")
+    r = client.put(f"/api/words/{w['id']}", json={"zh": "会", "ja": "会う", "pos": "noun"}, headers=auth)
+    assert r.status_code == 422
+    assert client.get(f"/api/words/{w['id']}").json()["pos"] is None
+
+
+def test_pos_list_filter(client, auth):
+    a = add(client, auth, zh="蛋糕", ja="ケーキ", pos="名詞")
+    b = add(client, auth, zh="走", ja="歩く", pos="動詞")
+    c = add(client, auth, zh="会", ja="〜できる", pos="助動詞")
+    d = add(client, auth, zh="你好", ja="こんにちは")
+    ids = lambda **kw: [w["id"] for w in client.get("/api/words", params=kw).json()]
+    assert ids(pos="名詞") == [a["id"]]
+    assert ids(pos="動詞") == [b["id"]]
+    assert ids(pos="助動詞") == [c["id"]]
+    assert ids(pos="none") == [d["id"]]
+    assert set(ids()) == {a["id"], b["id"], c["id"], d["id"]}
+    assert client.get("/api/words", params={"pos": "noun"}).status_code == 422
+
+
+def test_pos_merge_same_zh_pinyin_different_pos(client, auth):
+    # 同じ漢字・ピンインでも品詞が違えば別の単語
+    import json
+
+    a = add(client, auth, zh="会", ja="〜できる", pos="助動詞")
+    b = add(client, auth, zh="会", ja="会合", pos="動詞")
+    assert a["id"] != b["id"]
+    payload = {
+        "format": "chilingo/v2",
+        "words": [
+            {"zh": "会", "pinyin": a["pinyin"], "ja": "できるよ", "pos": "助動詞"},
+            {"zh": "会", "pinyin": b["pinyin"], "ja": "会うよ", "pos": "動詞"},
+        ],
+    }
+    r = client.post("/api/import", files={"file": ("x.json", json.dumps(payload))}, headers=auth)
+    assert r.status_code == 200
+    ws = [w for w in client.get("/api/words").json() if w["zh"] == "会"]
+    assert len(ws) == 2
+    by_pos = {w["pos"]: w for w in ws}
+    assert by_pos["助動詞"]["ja"] == "できるよ" and by_pos["助動詞"]["id"] == a["id"]
+    assert by_pos["動詞"]["ja"] == "会うよ" and by_pos["動詞"]["id"] == b["id"]
+
+
+def test_migrates_db_without_pos_column(tmp_path):
+    import sqlite3
+
+    from chilingo.db import DB
+
+    path = tmp_path / "old-pos.db"
+    con = sqlite3.connect(path)
+    con.executescript(
+        """
+        CREATE TABLE words (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, zh TEXT NOT NULL, pinyin TEXT NOT NULL, ja TEXT NOT NULL,
+            stars INTEGER NOT NULL DEFAULT 0 CHECK (stars BETWEEN 0 AND 3),
+            memorized INTEGER NOT NULL DEFAULT 0 CHECK (memorized IN (0, 1)),
+            created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT ''
+        );
+        INSERT INTO words (zh, pinyin, ja, stars) VALUES ('你好', 'nǐhǎo', 'こんにちは', 1);
+        """
+    )
+    con.commit()
+    con.close()
+    db = DB(path)
+    [w] = db.list_words()
+    assert w["pos"] is None
+    db.update_word(w["id"], {"zh": "你好", "pinyin": "nǐhǎo", "ja": "こんにちは", "pos": "感嘆詞"})
+    assert DB(path).get_word(w["id"])["pos"] == "感嘆詞"

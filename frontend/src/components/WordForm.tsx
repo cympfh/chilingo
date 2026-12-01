@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
+import { POS_VALUES } from "../pos";
 import type { Word, WordInput } from "../types";
 import { Modal } from "./Modal";
 import { PlusIcon, SparkleIcon, TrashIcon, XIcon } from "./Icons";
@@ -41,6 +42,7 @@ export function WordForm({
   const [ja, setJa] = useState(word?.ja ?? "");
   const [stars, setStars] = useState(word?.stars ?? 0);
   const [memorized, setMemorized] = useState(word?.memorized ?? false);
+  const [pos, setPos] = useState(word?.pos ?? "");
   const [examples, setExamples] = useState<Ex[]>(word?.examples.map((e) => ({ ...e })) ?? []);
   const [busy, setBusy] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
@@ -166,6 +168,7 @@ export function WordForm({
       ja: ja.trim(),
       stars,
       memorized,
+      pos: pos || null,
       examples: examples
         .filter((x) => x.zh.trim())
         .map((x) => ({ zh: x.zh.trim(), pinyin: x.pinyin.trim() || undefined, ja: x.ja.trim() })),
@@ -223,10 +226,25 @@ export function WordForm({
             {zh.trim() && <Speaker text={zh.trim()} size="lg" />}
           </div>
         </Field>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <span className="text-sm font-medium">星</span>
           <Stars value={stars} onChange={setStars} />
           <Memorized value={memorized} onChange={setMemorized} />
+          <label className="flex items-center gap-2 text-sm font-medium">
+            品詞
+            <select
+              value={pos}
+              onChange={(e) => setPos(e.target.value)}
+              className="rounded-xl border border-line bg-bg px-3 py-1.5 font-normal outline-none focus:border-accent"
+            >
+              <option value="">未設定</option>
+              {POS_VALUES.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
         {aiEnabled && (

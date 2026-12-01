@@ -10,7 +10,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-SCHEMA = """
+from .pos import POS_COLUMN_DDL
+
+SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS words (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     uid TEXT,
@@ -19,6 +21,7 @@ CREATE TABLE IF NOT EXISTS words (
     ja TEXT NOT NULL,
     stars INTEGER NOT NULL DEFAULT 0 CHECK (stars BETWEEN 0 AND 3),
     memorized INTEGER NOT NULL DEFAULT 0 CHECK (memorized IN (0, 1)),
+    {POS_COLUMN_DDL},
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
@@ -73,6 +76,7 @@ def to_bool(v: Any) -> bool:
 def _row(r: sqlite3.Row) -> dict:
     d = dict(r)
     d["memorized"] = bool(d.get("memorized", 0))
+    d["pos"] = d["pos"] if d.get("pos") else None
     return d
 
 
@@ -99,7 +103,7 @@ class DB:
         self._lock = threading.RLock()
 
     def _migrate(self) -> None:
-        """古い DB に足りない列と索引を足す. memorized, uid, created_at の列は後から増えた.
+        """古い DB に足りない列と索引を足す. memorized, uid, created_at, pos の列は後から増えた.
 
         BEGIN IMMEDIATE で書き込みの鍵を取ってから調べるので, 二つのプロセスが同時に起動しても順番に進む.
         それでも先に列が足されていた場合の duplicate column name は無視する.
@@ -110,6 +114,8 @@ class DB:
             cols = {r["name"] for r in c.execute("PRAGMA table_info(words)")}
             if "memorized" not in cols:
                 self._add_column("memorized INTEGER NOT NULL DEFAULT 0 CHECK (memorized IN (0, 1))")
+            if "pos" not in cols:
+                self._add_column(POS_COLUMN_DDL)
             if "uid" not in cols:
                 self._add_column("uid TEXT")
             if "created_at" not in cols:
@@ -204,15 +210,17 @@ class DB:
         wid = self.find_by_uid(uid)
         return None if wid is None else self.get_word(wid)
 
-    def find_same(self, zh: str, pinyin: str) -> int | None:
-        """漢字とピンイン (声調と空白を無視) が同じ単語を探す. 同じ漢字で読みが違う単語は別物として扱う."""
+    def find_same(self, zh: str, pinyin: str, pos: str | None = None) -> int | None:
+        """漢字とピンイン (声調と空白を無視) と品詞が同じ単語を探す.
+        同じ漢字で読みが違うもの, 品詞が違うものは別物として扱う."""
         from .pinyin import normalize
 
         key = normalize(pinyin)
+        want = pos or None
         with self._lock:
-            rows = self._conn.execute("SELECT id, pinyin FROM words WHERE zh = ? ORDER BY id", (zh,)).fetchall()
+            rows = self._conn.execute("SELECT id, pinyin, pos FROM words WHERE zh = ? ORDER BY id", (zh,)).fetchall()
         for r in rows:
-            if normalize(r["pinyin"]) == key:
+            if normalize(r["pinyin"]) == key and (r["pos"] or None) == want:
                 return r["id"]
         return None
 
@@ -232,8 +240,17 @@ class DB:
                 uid = new_uid()
             created = valid_created_at(w.get("created_at")) or now_utc()
             cur = c.execute(
-                "INSERT INTO words (uid, zh, pinyin, ja, stars, memorized, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (uid, w["zh"], w["pinyin"], w["ja"], clamp_stars(w.get("stars", 0)), int(to_bool(w.get("memorized", False))), created),
+                "INSERT INTO words (uid, zh, pinyin, ja, stars, memorized, pos, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    uid,
+                    w["zh"],
+                    w["pinyin"],
+                    w["ja"],
+                    clamp_stars(w.get("stars", 0)),
+                    int(to_bool(w.get("memorized", False))),
+                    w.get("pos"),
+                    created,
+                ),
             )
             wid = cur.lastrowid
             self._set_examples(c, wid, w.get("examples") or [])
@@ -246,6 +263,8 @@ class DB:
             fields["stars"] = clamp_stars(w["stars"])
         if "memorized" in w:
             fields["memorized"] = int(to_bool(w["memorized"]))
+        if "pos" in w:
+            fields["pos"] = w["pos"]  # None で未設定に戻せる
         with self.tx() as c:
             if c.execute("SELECT 1 FROM words WHERE id = ?", (word_id,)).fetchone() is None:
                 return False

@@ -9,6 +9,7 @@ from typing import Any
 
 from .db import DB, clamp_stars, to_bool, valid_created_at, valid_uid
 from .pinyin import to_pinyin
+from .pos import PosError, parse_pos
 
 FORMAT = "chilingo/v2"
 
@@ -26,6 +27,7 @@ def export_data(db: DB) -> dict:
             "ja": w["ja"],
             "stars": w["stars"],
             "memorized": w["memorized"],
+            "pos": w["pos"],
             "created_at": w["created_at"],
             "examples": w["examples"],
         }
@@ -91,15 +93,20 @@ def normalize_word(it: Any, index: int = 0) -> dict:
         out["uid"] = it["uid"]
     if "memorized" in it:
         out["memorized"] = to_bool(it["memorized"])
+    if "pos" in it:
+        try:
+            out["pos"] = parse_pos(it["pos"])
+        except PosError as e:
+            raise DataError(f"{index + 1} 件目の{e}") from e
     if valid_created_at(it.get("created_at")):
         out["created_at"] = it["created_at"]
     return out
 
 
 def import_words(db: DB, words: list[dict], mode: str = "merge") -> dict:
-    """mode=merge: uid が同じ単語を上書きする. uid で見つからなければ, 漢字とピンインが同じ単語を上書きする.
+    """mode=merge: uid が同じ単語を上書きする. uid で見つからなければ, 漢字とピンインと品詞が同じ単語を上書きする.
     どちらもなければ追加する. 上書きでは DB の uid と created_at を変えない.
-    uid と漢字+ピンインが別の単語を指すときは uid を優先する (漢字+ピンインが同じ単語が2つになることがある).
+    uid と漢字+ピンイン+品詞が別の単語を指すときは uid を優先する (漢字+ピンインが同じでも品詞が違えば別の単語になる).
     ファイルの中で同じ uid が2回目以降に出てきたら, replace と同じく新しい uid で追加し, 1つ目を上書きしない.
     mode=replace: 全部消してから入れる. ファイルの uid はそのまま使う."""
     if mode not in ("merge", "replace"):
@@ -118,7 +125,7 @@ def import_words(db: DB, words: list[dict], mode: str = "merge") -> dict:
         if w.get("uid"):
             seen.add(w["uid"])
         if mode == "merge":
-            wid = (db.find_by_uid(w["uid"]) if w.get("uid") else None) or db.find_same(w["zh"], w["pinyin"])
+            wid = (db.find_by_uid(w["uid"]) if w.get("uid") else None) or db.find_same(w["zh"], w["pinyin"], w.get("pos"))
         if wid is None:
             db.insert_word(w)
             added += 1
