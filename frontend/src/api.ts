@@ -61,6 +61,7 @@ export const api = {
   aiFill: (body: { zh: string; pinyin?: string; ja?: string; examples?: { zh: string; pinyin?: string; ja: string }[]; n?: number }) =>
     request<{
       ja: string;
+      pos: string | null;
       completed: { index: number; zh: string; pinyin: string; ja: string }[];
       examples: Example[];
     }>("api/ai/fill", { method: "POST", body: JSON.stringify(body) }),

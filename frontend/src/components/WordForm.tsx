@@ -122,6 +122,10 @@ export function WordForm({
         });
         return [...next, ...res.examples];
       });
+      // 未設定のときだけ品詞を入れる. 利用者が選んだ値は上書きしない (応答時の値で判断)
+      if (res.pos && (POS_VALUES as readonly string[]).includes(res.pos)) {
+        setPos((current) => current || res.pos || "");
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {

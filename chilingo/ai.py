@@ -1,4 +1,4 @@
-"""xAI (grok-4.7) を使って, 日本語訳と例文を補完する."""
+"""xAI (grok-4.7) を使って, 日本語訳と例文, 品詞を補完する."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 
 from .pinyin import has_han, to_pinyin
+from .pos import POS_VALUES, PosError, parse_pos
 
 log = logging.getLogger("chilingo")
 
@@ -31,7 +32,10 @@ completed には, すでに入っている例文のうち欠けている欄だ�
 中国語だけの例文には日本語訳を, 日本語訳だけの例文には中国語を書いてください.
 すでに入っている欄は変えず, そのまま返してください.
 examples には, すでに入っている例文と重ならない新しい例文を指定の数だけ書いてください.
-ピンインは出力しないでください."""
+ピンインは出力しないでください.
+品詞 (pos) は次のどれか1つです: 名詞, 動詞, 形容詞, 副詞, 介詞, 接続詞, 助詞, 量詞, 代詞, 数詞, 助動詞, 感嘆詞, 成句, 構文.
+1単語につき品詞は1つです. 同じ漢字でも品詞が違えば別の単語として扱います.
+構文は「虽然…却…」「因为…所以…」「~得多」「越…越…」のような型に使います."""
 
 
 class AiError(Exception):
@@ -41,6 +45,14 @@ class AiError(Exception):
 def _clip(text: str, limit: int) -> str:
     text = text.strip()
     return text if len(text) <= limit else text[:limit]
+
+
+def _pos_out(data: dict) -> str | None:
+    """許可リストにない品詞は捨てる."""
+    try:
+        return parse_pos(data.get("pos"))
+    except PosError:
+        return None
 
 
 def _response_format(n_new: int, n_complete: int) -> dict:
@@ -54,6 +66,11 @@ def _response_format(n_new: int, n_complete: int) -> dict:
                 "type": "object",
                 "properties": {
                     "ja": {"type": "string", "description": "単語の日本語訳"},
+                    "pos": {
+                        "type": "string",
+                        "enum": list(POS_VALUES),
+                        "description": "単語の品詞. 許可リストから1つ.",
+                    },
                     "completed": {
                         "type": "array",
                         "minItems": 0,
@@ -84,7 +101,7 @@ def _response_format(n_new: int, n_complete: int) -> dict:
                         },
                     },
                 },
-                "required": ["ja", "completed", "examples"],
+                "required": ["ja", "pos", "completed", "examples"],
                 "additionalProperties": False,
             },
         },
@@ -184,6 +201,7 @@ def _user_message(zh: str, pinyin: str, ja: str, examples: list[dict], n: int) -
     else:
         lines.append("既存の例文はありません.")
     lines.append(f"examples に, 上と重ならない新しい例文を {n} 個書いてください.")
+    lines.append("pos に, この単語の品詞を許可リストから1つ書いてください.")
     return "\n".join(lines)
 
 
@@ -205,11 +223,12 @@ def fill(
     examples: list[dict] | None = None,
     n: int = 3,
 ) -> dict:
-    """日本語訳と例文を補完する.
+    """日本語訳と例文, 品詞を補完する.
 
     既存例文の空欄 (中国語だけ / 日本語訳だけ / ピンインだけ) を埋め, 入っている欄は上書きしない.
     そのあと新しい例文を n 個付ける. 例文のピンインは pypinyin で付ける.
-    戻りは {ja, completed:[{index, zh, pinyin, ja}], examples:[...]}.
+    品詞は許可リストの1つ. リストにない値は捨てて null にする.
+    戻りは {ja, pos, completed:[{index, zh, pinyin, ja}], examples:[...]}.
     """
     zh = zh.strip()
     if not zh:
@@ -293,7 +312,7 @@ def fill(
 
     if not new and not completed:
         raise AiError("AI が例文を返せませんでした")
-    return {"ja": ja_out, "completed": completed, "examples": new}
+    return {"ja": ja_out, "pos": _pos_out(data), "completed": completed, "examples": new}
 
 JA_SYSTEM = """あなたは中国語を学ぶ日本語話者のための辞書アシスタントです.
 与えられた中国語の単語または例文の, 自然で簡潔な日本語訳だけを返してください.
