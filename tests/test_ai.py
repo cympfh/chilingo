@@ -361,6 +361,8 @@ def test_fill_request_body_shape(client, auth, monkeypatch):
     assert schema["properties"]["examples"]["minItems"] == 3
     assert schema["properties"]["examples"]["maxItems"] == 3
     assert schema["properties"]["completed"]["maxItems"] == 1
+    assert schema["properties"]["pos"]["enum"] == list(ai.POS_VALUES)
+    assert "pos" in schema["required"]
     assert r.json()["completed"][0]["ja"] == "こんにちは, 先生。"
 
 
@@ -505,3 +507,67 @@ def test_fill_ja_mode_request_body_shape(client, auth, monkeypatch):
     assert b["response_format"]["json_schema"]["name"] == "ja_only"
     assert b["response_format"]["json_schema"]["strict"] is True
     assert r.json() == {"ja": "ケーキ"}
+
+
+
+def test_fill_returns_pos(client, auth, monkeypatch):
+    def reply(_api_key, _messages, timeout=90.0, response_format=None):  # noqa: ARG001
+        return json.dumps({
+            "ja": "ケーキ",
+            "pos": "名詞",
+            "completed": [],
+            "examples": [{"zh": "我想吃蛋糕。", "ja": "ケーキが食べたい"}],
+        })
+
+    monkeypatch.setattr(ai, "complete", reply)
+    r = client.post("/api/ai/fill", json={"zh": "蛋糕", "n": 1}, headers=auth)
+    assert r.status_code == 200, r.text
+    assert r.json()["pos"] == "名詞"
+    assert r.json()["ja"] == "ケーキ"
+
+
+def test_fill_drops_invalid_or_missing_pos(client, auth, monkeypatch):
+    def bad(_api_key, _messages, timeout=90.0, response_format=None):  # noqa: ARG001
+        return json.dumps({
+            "ja": "ケーキ",
+            "pos": "noun",
+            "completed": [],
+            "examples": [{"zh": "我想吃蛋糕。", "ja": "ケーキが食べたい"}],
+        })
+
+    monkeypatch.setattr(ai, "complete", bad)
+    r = client.post("/api/ai/fill", json={"zh": "蛋糕", "n": 1}, headers=auth)
+    assert r.status_code == 200, r.text
+    assert r.json()["pos"] is None
+
+    def missing(_api_key, _messages, timeout=90.0, response_format=None):  # noqa: ARG001
+        return json.dumps({
+            "ja": "ケーキ",
+            "examples": [{"zh": "我想吃蛋糕。", "ja": "ケーキが食べたい"}],
+        })
+
+    monkeypatch.setattr(ai, "complete", missing)
+    r = client.post("/api/ai/fill", json={"zh": "蛋糕", "n": 1}, headers=auth)
+    assert r.status_code == 200, r.text
+    assert r.json()["pos"] is None
+
+
+def test_fill_user_message_asks_for_pos(client, auth, monkeypatch):
+    seen = {}
+
+    def capture(_api_key, messages, timeout=90.0, response_format=None):  # noqa: ARG001
+        seen["user"] = messages[1]["content"]
+        seen["system"] = messages[0]["content"]
+        return json.dumps({
+            "ja": "こんにちは",
+            "pos": "感嘆詞",
+            "examples": [{"zh": "你好！", "ja": "やあ！"}],
+        })
+
+    monkeypatch.setattr(ai, "complete", capture)
+    r = client.post("/api/ai/fill", json={"zh": "你好", "n": 1}, headers=auth)
+    assert r.status_code == 200, r.text
+    assert r.json()["pos"] == "感嘆詞"
+    assert "pos に" in seen["user"]
+    assert "構文" in seen["system"]
+    assert "虽然" in seen["system"]
